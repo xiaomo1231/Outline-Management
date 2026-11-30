@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { ModelTag } from "./AiModel";
 import { useStore, toast } from "../lib/store";
 import * as repo from "../lib/repo";
 import * as mem from "../lib/memory";
@@ -359,6 +360,7 @@ export default function Assistant() {
           ×
         </button>
       </header>
+      <ModelTag kind="main" />
       <div className="assist-list" ref={listRef}>
         {!chatObj?.msgs.length && (
           <div className="empty" style={{ padding: 8 }}>

@@ -10,7 +10,7 @@ vi.mock("../repo", () => ({
 vi.mock("../secret", () => ({ getSecret: async (n: string) => secrets[n] ?? "" }));
 vi.mock("../db", () => ({ isTauri: false }));
 
-import { DEFAULT_AI, PROVIDERS, aiReady, chat, chatJson, listModels, normAi, switchProvider } from "../ai/client";
+import { DEFAULT_AI, PROVIDERS, aiReady, chat, chatJson, getLastCall, listModels, normAi, switchProvider } from "../ai/client";
 
 let fetchMock: ReturnType<typeof vi.fn>;
 const ok = (content: string) => new Response(JSON.stringify({ choices: [{ message: { content } }] }), { status: 200 });
@@ -97,5 +97,27 @@ describe("AI 服务商", () => {
     expect(a).toMatchObject({ provider: "deepseek", baseUrl: "https://代理.example/v1", model: "deepseek-reasoner" });
     a = switchProvider(a, "custom");
     expect(a).toMatchObject({ baseUrl: "https://openrouter.ai/api/v1", model: "m1" });
+  });
+
+  it("记下最近一次实际调用的模型（接口返回的名字）", async () => {
+    secrets.gemini = "k";
+    settings.ai = { provider: "gemini" };
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ model: "models/gemini-3.8-flash", choices: [{ message: { content: "好" } }] }), { status: 200 }));
+    await chat([]);
+    expect(getLastCall()).toMatchObject({ provider: "Gemini", asked: "gemini-flash-latest", model: "gemini-3.8-flash" });
+    const enc = new TextEncoder();
+    fetchMock.mockResolvedValue(
+      new Response(
+        new ReadableStream({
+          start(c) {
+            c.enqueue(enc.encode('data: {"model":"gemini-3.5-pro","choices":[{"delta":{"content":"甲"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'));
+            c.close();
+          },
+        }),
+        { status: 200 },
+      ),
+    );
+    await chat([], { model: "write", onDelta: () => {} });
+    expect(getLastCall()).toMatchObject({ asked: "gemini-pro-latest", model: "gemini-3.5-pro" });
   });
 });

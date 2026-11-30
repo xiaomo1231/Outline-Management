@@ -373,6 +373,11 @@ main{min-height:calc(100vh - 56px)}
 .membar i{width:8px;height:8px;border-radius:50%;background:var(--good)}
 .membar.bad{border-color:var(--seal);color:var(--seal)}
 .membar.bad i{background:var(--seal)}
+.aibar{max-width:360px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
+.aibar + .membar{margin-left:8px}
+.model-tag{margin:-4px 0 8px;font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.model-tag span{margin-left:2px}
+.assist > .model-tag{margin:0;padding:4px 10px;border-bottom:1px solid var(--line)}
 .day-report{position:fixed;left:max(16px,env(safe-area-inset-left,0px));bottom:calc(16px + env(safe-area-inset-bottom,0px));max-width:min(420px,calc(100vw - 32px));background:var(--surface);border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:8px;box-shadow:0 6px 20px rgba(0,0,0,.12);padding:10px 34px 10px 12px;font-size:13px;line-height:1.7;z-index:30}
 .day-report b{display:block;margin-bottom:2px}
 .day-report .x{position:absolute;top:6px;right:6px}

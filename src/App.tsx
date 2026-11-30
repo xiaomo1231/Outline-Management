@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { AiModelBar } from "./components/AiModel";
 import { useStore, toast, type Page } from "./lib/store";
 import * as repo from "./lib/repo";
 import * as mem from "./lib/memory";
@@ -84,6 +85,7 @@ export default function App() {
             ),
           )}
         </nav>
+        <AiModelBar />
         {work && <MemoryBar work={work.id} />}
       </header>
       {broken && (
