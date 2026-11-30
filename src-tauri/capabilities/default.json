@@ -70,13 +70,10 @@
       "identifier": "http:default",
       "allow": [
         {
-          "url": "https://api.deepseek.com/*"
+          "url": "https://*:*"
         },
         {
-          "url": "https://*.deepseek.com/*"
-        },
-        {
-          "url": "https://api.github.com/repos/xiaomo1231/Outline-Management/releases/*"
+          "url": "http://*:*"
         }
       ]
     },
@@ -109,6 +106,12 @@
       "allow": [
         {
           "url": "https://github.com/xiaomo1231/Outline-Management/*"
+        },
+        {
+          "url": "https://platform.deepseek.com/*"
+        },
+        {
+          "url": "https://aistudio.google.com/*"
         }
       ]
     }

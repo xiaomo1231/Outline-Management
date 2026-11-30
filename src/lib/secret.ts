@@ -27,10 +27,8 @@ export async function setSecret(name: string, value: string) {
   }
 }
 
+/** 当前选的 AI 服务商能不能用（有密钥，或不需要密钥的自定义接口） */
 export async function hasKey(): Promise<boolean> {
-  try {
-    return !!(await getSecret("deepseek"));
-  } catch {
-    return false;
-  }
+  const { aiReady } = await import("./ai/client");
+  return aiReady();
 }

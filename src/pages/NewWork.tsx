@@ -162,7 +162,7 @@ export default function NewWork() {
           </p>
           {!keyOk && (
             <p className="hint">
-              还没填 AI 密钥：写作、大纲、人物都能正常用，只是 AI 功能（续写、拆章、检查）要先去「设置 → AI 密钥」填一个 DeepSeek 密钥才能用。
+              还没填 AI 密钥：写作、大纲、人物都能正常用，只是 AI 功能（续写、拆章、检查）要先去「设置 → AI 密钥」填一个 AI 密钥（DeepSeek、Gemini 或自定义接口）才能用。
               <button className="btn sm linkish" type="button" onClick={async () => { if (workId) { await saveInfo(workId); await repo.saveDoc(workId, "style", style); await openWork(workId, "write"); } useStore.getState().go("settings"); }}>
                 现在去填
               </button>

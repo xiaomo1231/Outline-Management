@@ -3,7 +3,7 @@
 // 触发：正文保存后停手 2 分钟、离开这一章、状态改成「已写」、手动点「归档本章」、每日整理时补漏。
 // 每次先和上次归档时的正文比对，只改了几个字就不重新归档，省钱。
 import DiffMatchPatch from "diff-match-patch";
-import { chatJson } from "./client";
+import { aiReady, chatJson } from "./client";
 import { str } from "./norm";
 export { str };
 import type { Ctx } from "./context";
@@ -13,7 +13,6 @@ import * as mem from "../memory";
 import { allChapters, findChapter, type ChRef } from "../outline";
 import { fieldLabel, isLocked } from "../charFields";
 import { uid } from "../util";
-import { getSecret } from "../secret";
 import type { CharChange, Id } from "../types";
 
 /** 正文少于这么多字的章不自动归档（手动点按钮不受限） */
@@ -245,13 +244,7 @@ const queued = new Set<Id>();
 /** 正在后台归档的章 */
 export const busy = new Set<Id>();
 
-async function hasKey(): Promise<boolean> {
-  try {
-    return !!(await getSecret("deepseek"));
-  } catch {
-    return false;
-  }
-}
+const hasKey = aiReady;
 
 function ctxNow(): Ctx | null {
   const s = useStore.getState();
@@ -277,7 +270,7 @@ export function check(ch: Id, opts: { force?: boolean } = {}): Promise<Need | "e
     const n = await need(ch, opts.force);
     if (n.need !== "new" && n.need !== "changed" && n.need !== "old") return n.need;
     if (!(await hasKey())) {
-      if (opts.force) throw new Error("还没有填 DeepSeek 密钥，请到「设置」里填写。");
+      if (opts.force) throw new Error("还没有填 AI 密钥，请到「设置」里填写。");
       return "none";
     }
     busy.add(ch);
