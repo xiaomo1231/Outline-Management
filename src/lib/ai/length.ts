@@ -136,7 +136,7 @@ export async function writeToTarget(messages: Msg[], target: number, o: TargetOp
           { role: "assistant", content: text },
           {
             role: "user",
-            content: `上面写了约 ${have} 字，要求是约 ${target} 字，还差约 ${left} 字。从上面最后一句另起一段接着往下写约 ${left} 字：仍然只写这一次要求的范围，把还没展开的动作、对白、神态和细节写足；不要重复上面已经写过的内容，不要写到后面的情节，不要收尾总结。直接输出接下来的正文，不加任何说明。`,
+            content: `上面写了约 ${have} 字，要求是约 ${target} 字，还差约 ${left} 字。从上面最后一句另起一段接着往下写约 ${left} 字：地点、时间、人物的位置和状态都接着上面最后一段，仍然只写这一次要求的范围，把还没展开的动作、对白、神态和细节写足；不要重复上面已经写过的内容，不要写到后面的情节，不要收尾总结。直接输出接下来的正文，不加任何说明。`,
           },
         ],
         max - have,

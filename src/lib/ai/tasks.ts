@@ -1,6 +1,6 @@
 // 各个 AI 功能的提示词和返回格式。界面拿到结果后用 aiEdit 写入，所以都能整组撤销。
 import { chat, chatJson, type Msg } from "./client";
-import { type Ctx, NATURAL, NO_REPEAT, atOf, chapterContext, limitsReminder, outlineOf, priorStory, stablePrefix, writtenSoFar } from "./context";
+import { type Ctx, FLOW_RULE, NATURAL, NO_REPEAT, atOf, chapterContext, limitsReminder, outlineOf, priorStory, stablePrefix, tailBlock, writtenSoFar } from "./context";
 import { activeLimits, applySentenceFixes, badSentences, limitsBlock, type LimitHit } from "../limits";
 import { GROUPS, fieldLabel, SIMPLE } from "../charFields";
 import type { Character, Scene, StoryEvent, StyleBlock, StyleDims, WriteLimit } from "../types";
@@ -480,6 +480,10 @@ ${writtenSoFar(before)}
 ${after.trim() ? "\n光标后面已经写好的正文（不要写到它前面去重复）：\n" + after.slice(0, 800) + "\n" : ""}
 ${NO_REPEAT}
 
+${FLOW_RULE}
+
+${tailBlock(before, 200)}
+
 给三个接下来的写法，每个一到两句，紧接光标处。d 写这个方向的思路（不超过 15 字）。
 返回 JSON：{"options":[{"t":"正文","d":"方向"}]}${limitsReminder(c, "prose", atOf(c, r))}`),
     ],
@@ -526,7 +530,7 @@ ${after.trim() ? `\n=== 后文（仅供参考：已经写好的，${cont ? "续�
 任务：${SEL_OPS[op] ?? op}${cont ? "这次写" + lenSpec(len) + "。" : ""}
 ${noteLine(note)}
 
-${cont ? NO_REPEAT : KEEP_RULE}
+${cont ? NO_REPEAT : KEEP_RULE}${FOCUS_OPS.has(op) ? "\n\n" + FLOW_RULE : ""}
 
 === 原文（${cont ? "从这段最后一句接着写" : "要处理的就是这一段"}）===
 ${sel}
@@ -554,6 +558,12 @@ export function fillTarget(c: Pick<Ctx, "work">, r: ChRef, existing = ""): numbe
   if (!r.ch.scenes.length) return chap;
   const per = Math.round(chap / r.ch.scenes.length);
   return r.ch.scenes.reduce((a, s) => a + (s.words || per), 0);
+}
+
+/** 分场景写时，第二个场景起的开头要求：从上一个场景结束的局面接着来，换地点、时间要交代过渡 */
+export function sceneJoin(prev: Scene, s: Scene): string {
+  const moved = ((!!prev.place && !!s.place && prev.place !== s.place) || (prev.day != null && s.day != null && (prev.day !== s.day || (prev.time ?? "") !== (s.time ?? ""))));
+  return `场景「${s.t}」的开头要从上一个场景「${prev.t}」结束时的局面接着来：如果上一个场景还没写到它的结果，先用一两句收住；${moved ? "大纲里这两个场景换了地点或时间，先写清楚是怎么过去的、过了多久，再进入新场景。" : "要换地点、换时间，先写清楚是怎么过去的，再进入新场景。"}视角人物的位置和状态要接得上。`;
 }
 
 /** 按大纲填充一章：逐个场景写，每个场景接着上一个 */
@@ -585,6 +595,10 @@ ${writtenSoFar(existing)}
 
 ${NO_REPEAT}
 
+${FLOW_RULE}
+
+${tailBlock(existing)}
+
 先对照本章大纲，找出已经写到哪里；然后从已有正文的最后一句接着往下写，只写大纲里还没写到的部分，写到本章结束为止。这次写${lenSpec(left)}。大纲写完了还不够字数，就把最后几个情节写细，不要编大纲以外的新情节。${focusTail(r.ch)}${limitsReminder(c, "prose", at)}`),
       ],
       left,
@@ -605,6 +619,8 @@ ${NO_REPEAT}
 
 本章大纲：
 ${outlineOf(c, r)}${fb}
+
+${FLOW_RULE}
 
 这是本章开头。按上面的本章大纲写完整一章，${lenSpec(n)}。大纲里的情节都要写到，按字数安排每个情节的篇幅，写到本章结束为止，不要写下一章。${focusTail(r.ch)}${limitsReminder(c, "prose", at)}`),
       ],
@@ -633,6 +649,8 @@ ${outlineOf(c, r)}${fb}
 
 ${out.length ? "本章已经写好的正文：\n" + writtenSoFar(out.join("\n\n")) + "\n\n" + NO_REPEAT : "这是本章开头。"}
 
+${FLOW_RULE}
+${out.length ? "\n" + tailBlock(out.join("\n\n")) + "\n\n" + sceneJoin(r.ch.scenes[i - 1], s) + "\n" : ""}
 现在只写场景${i + 1}「${s.t}」，${lenSpec(want)}。${s.key ? "这是本章的重点场景，按上面的写作重点写足过程和细节。" : ""}写到这个场景的结果为止，不要写下一个场景。${focusTail(r.ch)}${limitsReminder(c, "prose", at)}`),
       ],
       want,
