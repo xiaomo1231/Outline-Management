@@ -3,7 +3,7 @@ import type { WorkData } from "../store";
 import type { MemItem, Work } from "../types";
 import { compileStyle } from "../style";
 import { allChapters, findChapter, plants, type ChRef } from "../outline";
-import { describe } from "../chars";
+import { describe, proseSecrets } from "../chars";
 import * as mem from "../memory";
 import * as repo from "../repo";
 import { phaseName } from "../plan";
@@ -89,6 +89,16 @@ export async function chapterContext(c: Ctx, r: ChRef, opts: { full?: boolean; o
   if (people.length) {
     parts.push("=== 本章出场人物（第" + r.no + "章时的状态）===\n" + people.map((p) => describe(p, c.vols, r.no, { forProse: true })).join("\n\n"));
     refs.push(...people.map((p) => p.name + "人物卡"));
+    // 隐藏设定：AI 知道但不能写破；本章要揭示的单独说清楚
+    const sec = proseSecrets(people, c.vols, r);
+    if (sec.hidden) {
+      parts.push(sec.hidden);
+      refs.push("隐藏设定（保密）");
+    }
+    if (sec.reveal) {
+      parts.push(sec.reveal);
+      refs.push("本章揭示");
+    }
   }
   const pl = plants(c.vols, c.events);
   const due = pl.filter((p) => r.ch.scenes.some((s) => (s.pay && s.pay.includes(p.name)) || (s.plant && s.plant.includes(p.name))));

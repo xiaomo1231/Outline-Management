@@ -224,7 +224,7 @@ export default function Assistant() {
     const sel = docSel.current;
     const loc = await locationAndRecall(c, q, page, chapterId, sel);
     const modeText = MODES.find((m) => m[0] === mode)?.[1];
-    const system = (await stablePrefix(c, "你是这本小说作者的写作搭子，读得到整本书的资料。作者是主导，你给思路和信息，不替作者做决定。回答简洁、具体、说人话，不用套话。需要更多资料时调用工具去查，不要编造书里没有的内容。")) + "\n\n=== 当前位置和相关资料 ===\n" + loc.text + (modeText ? "\n\n本次的用法：" + mode + "。" + modeText : "");
+    const system = (await stablePrefix(c, "你是这本小说作者的写作搭子，读得到整本书的资料。作者是主导，你给思路和信息，不替作者做决定。回答简洁、具体、说人话，不用套话。需要更多资料时调用工具去查，不要编造书里没有的内容。人物卡里标了「未揭示」的隐藏设定，和作者讨论时可以直说；但替作者写正文片段、对白或场景时，揭示章之前不能写破。")) + "\n\n=== 当前位置和相关资料 ===\n" + loc.text + (modeText ? "\n\n本次的用法：" + mode + "。" + modeText : "");
     return { system, refs: loc.refs };
   }
 

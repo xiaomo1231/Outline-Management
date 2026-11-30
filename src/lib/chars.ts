@@ -1,7 +1,8 @@
 import { GROUPS, fieldDef, fieldLabel, isLocked, SIMPLE } from "./charFields";
 import type { Character, CallEntry, Scene, StoryEvent, Volume, WriteLimit } from "./types";
-import { allChapters, findChapter } from "./outline";
+import { allChapters, findChapter, type ChRef } from "./outline";
 import { cnToNum } from "./util";
+import { allLines, leakScan, leakText, openLines, secretContext } from "./secrets";
 
 /** 人物在第 no 章时的状态：初始卡加上这一章及之前已生效的变化 */
 export function snapshot(c: Character, vols: Volume[], no: number): Record<string, string> {
@@ -28,7 +29,10 @@ export function hiddenAt(c: Character, k: string, no: number): boolean {
   return false;
 }
 
-/** 写成给 AI 看的人设描述。forProse 时去掉还没揭示的隐藏项 */
+/**
+ * 写成给 AI 看的人设描述。forProse 时去掉还没揭示的隐藏项（它们另外放进 proseSecrets 的「只给你看」一段），
+ * 已经揭示的身份摘要当普通设定写进来。
+ */
 export function describe(c: Character, vols: Volume[], no: number, opts: { forProse?: boolean; brief?: boolean } = {}): string {
   const f = snapshot(c, vols, no);
   const lines = [`【${c.name || "（未命名）"}】${c.role}`];
@@ -41,10 +45,16 @@ export function describe(c: Character, vols: Volume[], no: number, opts: { forPr
     const flag = isLocked(c, k) ? "（锁定，不能写出矛盾，也不能改）" : d?.flag === "hid" && !opts.forProse ? `（${c.rev?.[k]?.s ?? "未揭示"}）` : "";
     lines.push(`${fieldLabel(k)}${flag}：${v}`);
   }
+  lines.push(...(opts.forProse ? openLines(c, vols, no) : allLines(c, vols, no)));
   const knows = (c.knows ?? []).filter((x) => !x.ch || (findChapter(vols, x.ch)?.no ?? Infinity) <= no);
   if (knows.length) lines.push("已经知道：" + knows.map((x) => x.secret).join("；"));
   if (c.dead && (findChapter(vols, c.dead)?.no ?? Infinity) <= no) lines.push("状态：已死亡");
   return lines.join("\n");
+}
+
+/** 写正文时的隐藏设定：还要保密的（AI 知道但不能写破）和本章揭示的 */
+export function proseSecrets(people: Character[], vols: Volume[], r: ChRef) {
+  return secretContext(people, vols, r, (c) => snapshot(c, vols, r.no), hiddenAt);
 }
 
 export function completion(c: Character): { done: number; all: number; groups: Record<string, [number, number]> } {
@@ -88,6 +98,14 @@ export function ruleCheck(text: string, chars: Character[], calls: CallEntry[], 
       const m = re.exec(text);
       if (m) out.push({ lv: "r", text: `「${c.name}」的锁定外貌是「${look}」，这里写成了「${other}」。`, quote: m[0] });
     }
+  }
+  // 隐藏设定：还没到揭示章就写出了泄露词
+  const seen = new Set<string>();
+  for (const h of leakScan(text, chars, vols, no)) {
+    const k = h.secret.id + h.word;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push({ lv: "r", text: leakText(h) + "改掉这句，或者在写作页「出场人物」里把这一条改成本章揭示。", quote: text.slice(Math.max(0, h.from - 15), h.to + 15) });
   }
   // 称呼表：在对白里用错称呼
   for (const e of calls) {

@@ -27,6 +27,8 @@ import { scan, sentenceLengths } from "../lib/aiscan";
 import { EDITOR_DEFAULT, useSetting, type EditorPrefs } from "../lib/hooks";
 import { importFont, loadSavedFonts, SYSTEM_FONTS } from "../lib/fonts";
 import { ruleCheck } from "../lib/chars";
+import { ChapterSecrets, LeakWarn } from "../components/Secrets";
+import { leakScan, leakText } from "../lib/secrets";
 import { Issue, AsyncButton, Empty, Seg } from "../components/ui";
 import { aiCharsInHtml, countIn, findInDoc, replaceInHtml, snippets, type Hit } from "../lib/findReplace";
 import { isTauri } from "../lib/db";
@@ -246,9 +248,14 @@ export default function Write() {
   const flushNow = (): Promise<unknown> => (editor && loadedFor.current && save.pending() ? save.flush(loadedFor.current, editor) : Promise.resolve());
   // 编辑器里的写作限制高亮：限制或本章人物变了就重算
   useEffect(() => {
-    setLimitScan((text) => scanLimits(text, limits, scanOpts).hits.map((h) => ({ ...h, title: "写作限制：" + (limits.find((l) => l.id === h.id)?.text ?? "") + (h.unsure ? "（在对白里，认不出是谁说的，你来判断）" : "") })));
+    const no = (findChapter(vols, chapterId) ?? allChapters(vols)[0])?.no ?? 1;
+    setLimitScan((text) => [
+      ...scanLimits(text, limits, scanOpts).hits.map((h) => ({ ...h, title: "写作限制：" + (limits.find((l) => l.id === h.id)?.text ?? "") + (h.unsure ? "（在对白里，认不出是谁说的，你来判断）" : "") })),
+      // 隐藏设定：揭示之前写出了泄露词
+      ...leakScan(text, chars, vols, no).map((h) => ({ id: "leak", word: h.word, from: h.from, to: h.to, title: "隐藏设定：" + leakText(h) })),
+    ].sort((a, b) => a.from - b.from));
     if (editor && scanOn) editor.view.dispatch(editor.state.tr.setMeta(scanKey, true));
-  }, [editor, limits, scanOpts, scanOn]);
+  }, [editor, limits, scanOpts, scanOn, chars, vols, chapterId]);
 
   // 切换章节：先存上一章，再加载
   useEffect(() => {
@@ -1051,6 +1058,7 @@ export default function Write() {
                   {[c.f.tag, c.f.look, c.f.voice].filter(Boolean).map((x, i) => (
                     <p key={i}>{x}</p>
                   ))}
+                  <ChapterSecrets c={c} r={cur} plain={plain} />
                 </div>
               ))
             ) : (
@@ -1210,6 +1218,7 @@ function AiPanel({ panel, setPanel, insertInline, applySel, applyFill, addChange
               <small>
                 {o.d}
                 {r.hits.length > 0 && <span className="chip warn">违反限制：{[...new Set(r.hits.map((h) => h.word))].join("、")}</span>}
+                <LeakChip text={body} />
               </small>
             </button>
           );
@@ -1229,6 +1238,7 @@ function AiPanel({ panel, setPanel, insertInline, applySel, applyFill, addChange
         <ModelTag kind="write" />
         <FocusUsed focus={panel.focus} />
         <AiResult text={panel.text} done={panel.done && !panel.err} limits={limits} opts={scanOpts} skip={panel.skip} empty={panel.done ? "" : "正在写……"} onFix={fix} onExcept={addExcept} />
+        <LeakWarn text={splitLimitNote(panel.text).body} done={panel.done && !panel.err} />
         {panel.len && <LenMeter text={panel.text} target={panel.len} done={panel.done} />}
         {panel.err && <p className="lint bad">{panel.err}</p>}
         {panel.done && !panel.err && !splitLimitNote(panel.text).body.trim() && <Empty>AI 这次没有写出内容，可以重新生成。</Empty>}
@@ -1274,6 +1284,7 @@ function AiPanel({ panel, setPanel, insertInline, applySel, applyFill, addChange
         <ModelTag kind="write" />
         <FocusUsed focus={panel.focus} />
         <AiResult text={panel.text} done={panel.done && !panel.err} limits={limits} opts={scanOpts} empty={panel.done ? "" : "正在组装上下文……"} onFix={fix} onExcept={addExcept} />
+        <LeakWarn text={splitLimitNote(panel.text).body} done={panel.done && !panel.err} />
         <LenMeter text={panel.text} target={panel.target} done={panel.done} />
         {panel.err && <p className="lint bad">{panel.err}</p>}
         {panel.done && panel.text && limits.some((l) => !l.off) && <LimCheckBtn text={panel.text} run={checkLim} />}
@@ -1861,4 +1872,14 @@ function ArchiveBtn({ id, flush }: { id: string; flush: () => Promise<unknown> }
       {busy ? "归档中…" : "归档本章"}
     </AsyncButton>
   );
+}
+
+/** 「接下来怎么写」的选项：写破隐藏设定时标一下 */
+function LeakChip({ text }: { text: string }) {
+  const vols = useStore((s) => s.vols);
+  const chars = useStore((s) => s.chars);
+  const chapterId = useStore((s) => s.chapterId);
+  const r = findChapter(vols, chapterId);
+  const hits = r ? leakScan(text, chars, vols, r.no) : [];
+  return hits.length ? <span className="chip warn">可能写破隐藏设定：{[...new Set(hits.map((h) => h.word))].join("、")}</span> : null;
 }

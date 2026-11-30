@@ -15,6 +15,7 @@ import { trashChapter, trashChapters, trashScene } from "../../lib/trash";
 import * as repo from "../../lib/repo";
 import * as arc from "../../lib/ai/archive";
 import { olText } from "../../lib/chapterOutline";
+import { secretTitle, stateAt } from "../../lib/secrets";
 import { OlEditor, OlExpand, OlModeSwitch, OlView } from "../../components/OlEditor";
 import { FocusField } from "../../components/FocusField";
 
@@ -682,6 +683,24 @@ function Det({ mode, sel, setSel, say, goEvent }: { mode: "simple" | "detail"; s
               </div>
             )}
           </Field>
+          {(() => {
+            // 出场人物里有隐藏设定的：可以选这一场揭示哪一条
+            const secs = chars.filter((c) => s.who.includes(c.name)).flatMap((c) => (c.secrets ?? []).filter((x) => x.truth.trim() && (stateAt(x, vols, r.no) !== "open" || s.rv?.includes(x.id))).map((x) => ({ c, x })));
+            if (!secs.length) return null;
+            return (
+              <Field label="揭示身份" hint="勾上的，写这一章正文时 AI 会按大纲把它亮明；不勾的，AI 知道但不写破">
+                <div className="who">
+                  {secs.map(({ c, x }) => (
+                    <label key={x.id} title={x.truth}>
+                      <input type="checkbox" checked={!!s.rv?.includes(x.id)} onChange={(e) => setSc("rv", e.target.checked ? [...(s.rv ?? []), x.id] : (s.rv ?? []).filter((y) => y !== x.id))} />
+                      {c.name}·{secretTitle(x)}
+                      <small className="src">（{x.truth.length > 12 ? x.truth.slice(0, 12) + "…" : x.truth}）</small>
+                    </label>
+                  ))}
+                </div>
+              </Field>
+            );
+          })()}
           {D && (
             <>
               <h4 className="dh">详细项</h4>

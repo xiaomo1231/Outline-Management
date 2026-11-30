@@ -11,8 +11,11 @@ import { AsyncButton, Empty } from "../../components/ui";
 import type { Say } from "./Outline";
 import type { Character, FieldMut, RevealState } from "../../lib/types";
 import { ctx } from "./ctx";
+import { RevealTable, SecretsEditor } from "../../components/Secrets";
 
-export function CharActions({ mode, setMode, say }: { mode: "simple" | "detail"; setMode: (m: "simple" | "detail") => void; say: Say }) {
+export type CharMode = "simple" | "detail" | "reveal";
+
+export function CharActions({ mode, setMode, say }: { mode: CharMode; setMode: (m: CharMode) => void; say: Say }) {
   const [role, setRole] = useState("配角");
   const edit = useStore((s) => s.edit);
   return (
@@ -23,6 +26,9 @@ export function CharActions({ mode, setMode, say }: { mode: "simple" | "detail";
         </button>
         <button type="button" aria-pressed={mode === "detail"} onClick={() => setMode("detail")}>
           详细版
+        </button>
+        <button type="button" aria-pressed={mode === "reveal"} onClick={() => setMode("reveal")} title="所有人物的隐藏身份、计划和实际揭示章">
+          揭示表
         </button>
       </span>
       <select className="btn" value={role} aria-label="新人物定位" onChange={(e) => setRole(e.target.value)}>
@@ -166,6 +172,10 @@ export function SimpleChars({ say }: { say: Say }) {
               </div>
             </div>
           ))}
+          <details className="sec-fold" open={!!c.secrets?.length}>
+            <summary>身份摘要{c.secrets?.length ? `（${c.secrets.length}）` : ""}：隐藏身份，揭示前不写进正文</summary>
+            <SecretsEditor c={c} />
+          </details>
           <div className="ft">
             <AsyncButton onClick={() => draft(i, "simple", say)}>AI 起草空白项</AsyncButton>
             <button className="btn" type="button" onClick={() => confirm(`删除「${c.name || c.role}」？`) && edit("chars", (d) => void d.splice(i, 1))}>
@@ -210,6 +220,17 @@ function MutToggle({ c, k }: { c: Character; k: string }) {
     >
       {m === "lock" ? "锁定" : "随剧情变化"}
     </button>
+  );
+}
+
+export function RevealChars() {
+  return (
+    <div className="panel">
+      <p className="legend" style={{ marginTop: 0 }}>
+        按揭示章排序。揭示章取最早的一个：实际揭示章、计划揭示章、场景卡里选的揭示、写作页里确认的「本章揭示」。归档时 AI 会核对正文，确认揭示了就填实际揭示章，并给得知的人加知情范围。
+      </p>
+      <RevealTable />
+    </div>
   );
 }
 
@@ -273,6 +294,9 @@ export function DetailChars({ say }: { say: Say }) {
                 </i>
               </a>
             ))}
+            <a href="#g-secrets" onClick={(e) => (e.preventDefault(), document.getElementById("g-secrets")?.scrollIntoView({ behavior: "smooth" }))}>
+              身份摘要<i>{c.secrets?.length ?? 0}</i>
+            </a>
             <a href="#g-timeline" onClick={(e) => (e.preventDefault(), document.getElementById("g-timeline")?.scrollIntoView({ behavior: "smooth" }))}>
               人设时间轴<i>{changes.length}</i>
             </a>
@@ -449,6 +473,16 @@ export function DetailChars({ say }: { say: Say }) {
             </div>
           </div>
         ))}
+
+        <div className="grp" id="g-secrets">
+          <header>
+            <b>身份摘要</b>
+            <span className="cnt">隐藏身份、出身、能力、关系：AI 知道，揭示前不写进正文</span>
+          </header>
+          <div style={{ padding: "10px 14px" }}>
+            <SecretsEditor c={c} />
+          </div>
+        </div>
 
         <div className="grp">
           <header>

@@ -6,6 +6,7 @@ import { emptySetup } from "./style";
 import { ensureLimits } from "./limits";
 import { uid } from "./util";
 import { tidyEvents, tidyVols } from "./ai/norm";
+import { migrateSecrets } from "./secrets";
 
 export type Page = "library" | "new" | "write" | "outline" | "style" | "memory" | "settings";
 
@@ -140,6 +141,8 @@ export const useStore = create<State>((set, get) => ({
     // 修复前 AI 可能把对象、数组写进了场景和事件：载入时规整，免得打开就白屏
     data.vols = tidyVols(data.vols);
     data.events = tidyEvents(data.events);
+    // 老版本的「隐藏属性」组转成身份摘要
+    data.chars = migrateSecrets(data.chars, data.vols);
     const first = data.vols[0]?.chapters[0]?.id ?? null;
     const last = await repo.getSetting<string | null>("lastChapter:" + id, null);
     set({ ...data, work: w, page, chapterId: last ?? first });
@@ -229,8 +232,8 @@ export const useStore = create<State>((set, get) => ({
       const key = (Object.keys(KIND) as DataKey[]).find((k) => KIND[k] === kind);
       if (key) (patch as any)[key] = all[i].before[kind as keyof ChangeSet["before"]];
     }
-    if (patch.chars) patch.chars = tidyChars(patch.chars);
     if (patch.vols) patch.vols = tidyVols(patch.vols);
+    if (patch.chars) patch.chars = migrateSecrets(tidyChars(patch.chars), patch.vols ?? get().vols);
     if (patch.events) patch.events = tidyEvents(patch.events);
     set({ ...patch, changesets: all.map((x) => (group.has(x.id) ? { ...x, undone: true } : x)) });
     [...(Object.keys(patch) as DataKey[]), "changesets" as DataKey].forEach(scheduleSave);
