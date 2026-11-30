@@ -13,7 +13,9 @@ import * as mem from "../memory";
 import { allChapters, findChapter, type ChRef } from "../outline";
 import { fieldLabel, isLocked } from "../charFields";
 import { uid } from "../util";
-import type { CharChange, Id } from "../types";
+import type { CharChange, CharSecret, Id } from "../types";
+import { namesOf } from "../mention";
+import { leakWords, recordReveal, secretTitle, stateAt, undoReveal } from "../secrets";
 
 /** 正文少于这么多字的章不自动归档（手动点按钮不受限） */
 export const MIN_WORDS = 500;
@@ -108,6 +110,10 @@ interface Digest {
   changes: { name: string; field: string; to: string; cause: string; quote: string }[];
   /** 重新归档时：这次修改有没有改掉会影响后文的东西 */
   ripple?: string;
+  /** 本章要揭示的隐藏设定，正文里是否真的揭示了 */
+  reveals?: { id: string; shown: boolean; to: string[] }[];
+  /** 还没到揭示章的隐藏设定，正文里是否被写破了 */
+  leaks?: { id: string; quote: string }[];
 }
 
 /** 检查 AI 返回的归档：结构不对就报错，旧归档原样保留，下次再补 */
@@ -130,7 +136,17 @@ export async function archiveChapter(c: Ctx, r: ChRef, plain: string): Promise<{
   const old = await getArchive(r.ch.id);
   const prevRef = allChapters(c.vols).filter((x) => x.no < r.no).pop();
   const prevArc = prevRef ? await getArchive(prevRef.ch.id) : null;
-  const people = c.chars.filter((x) => x.name && (plain.includes(x.name) || (x.f.alias || "").split(/[、,，\s]+/).some((a) => a.length >= 2 && plain.includes(a))));
+  // 名字、别名、身份摘要里的化名，提到就算出场
+  const people = c.chars.filter((x) => x.name && namesOf(x).some((n) => plain.includes(n)));
+  // 隐藏设定：本章要揭示的核对有没有真的揭示，还在保密的核对有没有写破
+  const sec = people.flatMap((p) => (p.secrets ?? []).filter((s) => s.truth.trim()).map((s) => ({ p, s, st: stateAt(s, c.vols, r.no) })));
+  const toReveal = sec.filter((x) => x.st === "reveal");
+  const toKeep = sec.filter((x) => x.st === "hidden");
+  const secLine = (x: { p: { name: string }; s: CharSecret }) => `- [${x.s.id}] ${x.p.name}的${secretTitle(x.s).slice(2)}：${x.s.truth.trim()}`;
+  const secAsk = [
+    toReveal.length ? `本章计划揭示的隐藏设定（核对正文里是否真的写出了揭示，揭示给了哪些人物）：\n${toReveal.map(secLine).join("\n")}` : "",
+    toKeep.length ? `还没到揭示时候的隐藏设定（核对正文有没有说破或明显暗示，只有明确写破才算）：\n${toKeep.map(secLine).join("\n")}` : "",
+  ].filter(Boolean).join("\n\n");
   const body = plain.length > 30000 ? plain.slice(0, 12000) + "\n……（中间省略）……\n" + plain.slice(-18000) : plain;
   const d = await chatJson<Digest>(
     [
@@ -148,9 +164,11 @@ ${old ? `\n这一章之前归档过，旧的归档是：\n摘要：${old.summary
  "end":"章末状态：本章结束那一刻，每个在场人物一行，写清 在哪、和谁在一起、在做什么、处境（受伤、被押、被困、持有的关键物品、知道了什么）；最后一行写还在进行中、下一章要接着处理的事",
  "facts":["这一章确立的、以后要记住的事实，每条一句，最多 8 条"],
  "done":["这一章里已经做过、说过的具体事，按发生顺序，每条一句，最多 15 条。要具体到后文一看就知道不能再写一遍，例如“江彤云已去铁匠铺配了三片甲，两日后取”“萧映棠已问过甲擦完没有，江彤云答已擦完”。写动作、交代、问答、定下的安排，不写感受"],
- "changes":[{"name":"人物","field":"字段键（从上面的键里选）","to":"新值","cause":"触发事件","quote":"原文短引用"}]${old ? `,
+ "changes":[{"name":"人物","field":"字段键（从上面的键里选）","to":"新值","cause":"触发事件","quote":"原文短引用"}]${toReveal.length ? `,
+ "reveals":[{"id":"方括号里的编号","shown":true,"to":["本章得知真相的人物"]}]` : ""}${toKeep.length ? `,
+ "leaks":[{"id":"方括号里的编号","quote":"写破的原文短引用"}]` : ""}${old ? `,
  "ripple":"和旧的归档比，这次修改有没有改掉会影响后面章节的东西（人物去向、生死、关系、关键物品、章末局面）。有就用一两句写清改了什么，没有就返回空字符串"` : ""}}
-人设变化只记真正改变了的（身份、处境、关系、外观、能力、动机等），没有就空数组。`,
+人设变化只记真正改变了的（身份、处境、关系、外观、能力、动机等），没有就空数组。${secAsk ? "\n\n" + secAsk + "\n隐藏设定的真相不要写进 changes、facts 和章末状态，除非本章确实揭示了它。" + (toKeep.length ? "leaks 没有就空数组。" : "") : ""}`,
       },
     ],
     { temperature: 0.2 },
@@ -176,7 +194,9 @@ ${old ? `\n这一章之前归档过，旧的归档是：\n摘要：${old.summary
   // 字段一律规整成字符串：to 是对象时人物页会白屏
   const list = (Array.isArray(d.changes) ? d.changes : [])
     .map((x) => (x && typeof x === "object" ? { name: str(x.name), field: str(x.field), to: str(x.to), cause: str(x.cause), quote: str(x.quote) } : null))
-    .filter((x): x is Digest["changes"][number] => !!(x && x.name && x.field && x.to));
+    .filter((x): x is Digest["changes"][number] => !!(x && x.name && x.field && x.to))
+    // 还在保密的真相不能进人设（会从对外身份绕一圈写进正文）
+    .filter((x) => !toKeep.some((k) => k.p.name === x.name && leakWords(k.s).concat(k.s.truth.trim()).some((w) => w.length >= 2 && x.to.includes(w))));
   const hadOld = useStore.getState().chars.some((p) => (p.changes ?? []).some((x) => x.ch === r.ch.id && x.by === "ai"));
   if (list.length || hadOld) {
     useStore.getState().aiEdit(`第${r.no}章归档：人设变化`, ["chars"], (dr) => {
@@ -189,6 +209,37 @@ ${old ? `\n这一章之前归档过，旧的归档是：\n摘要：${old.summary
         (p.changes ??= []).push(cc);
         if (lock) conflicts++;
         else changes++;
+      }
+    });
+  }
+
+  // 隐藏设定：确认揭示的记下实际揭示章、给得知的人加知情范围；揭示段落删掉了就撤回；写破的记下来提醒作者
+  const shown = new Map((Array.isArray(d.reveals) ? d.reveals : []).filter((x) => x && typeof x === "object").map((x) => [str(x.id), x]));
+  const leaks = new Map((Array.isArray(d.leaks) ? d.leaks : []).filter((x) => x && typeof x === "object" && str(x.id)).map((x) => [str(x.id), str(x.quote)]));
+  // 先算出要改什么，没有变化就不进 AI 变更记录
+  const ops: { pid: Id; sid: Id; act: "reveal" | "undo" | null; to: string[]; leak: { ch: Id; quote: string }[] | undefined }[] = [];
+  for (const x of sec) {
+    const v = shown.get(x.s.id);
+    const act = x.st === "reveal" && v ? (v.shown ? "reveal" : x.s.done === r.ch.id ? "undo" : null) : null;
+    const to = act === "reveal" && Array.isArray(v!.to) ? v!.to.map(str).filter(Boolean) : [];
+    const rest = (x.s.leak ?? []).filter((l) => l.ch !== r.ch.id);
+    const q = x.st === "hidden" ? leaks.get(x.s.id) : undefined;
+    if (q) rest.push({ ch: r.ch.id, quote: q.slice(0, 80) });
+    const leak = rest.length ? rest : undefined;
+    const sameLeak = JSON.stringify(leak ?? []) === JSON.stringify(x.s.leak ?? []);
+    const sameReveal = !act || (act === "reveal" && x.s.done === r.ch.id && to.every((n) => n === x.p.name || x.s.to?.includes(n)));
+    if (!sameLeak || !sameReveal) ops.push({ pid: x.p.id, sid: x.s.id, act, to, leak });
+  }
+  if (ops.length) {
+    useStore.getState().aiEdit(`第${r.no}章归档：隐藏设定`, ["chars"], (dr) => {
+      for (const o of ops) {
+        const p = dr.chars.find((y) => y.id === o.pid);
+        const s = p?.secrets?.find((y) => y.id === o.sid);
+        if (!p || !s) continue;
+        if (o.act === "reveal") recordReveal(dr.chars, p, s, r.ch.id, o.to);
+        else if (o.act === "undo") undoReveal(dr.chars, s);
+        if (o.leak) s.leak = o.leak;
+        else delete s.leak;
       }
     });
   }

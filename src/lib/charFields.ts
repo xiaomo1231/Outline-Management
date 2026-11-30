@@ -15,7 +15,7 @@ export interface FieldGroup {
   fields: FieldDef[];
 }
 
-/** 详细版：12 组完整档案。简单版用其中的常用项，两边共用同一套键。 */
+/** 详细版：11 组完整档案（隐藏身份另在身份摘要里）。简单版用其中的常用项，两边共用同一套键。 */
 export const GROUPS = groups as FieldGroup[];
 
 /** 简单版人物卡显示的字段 */

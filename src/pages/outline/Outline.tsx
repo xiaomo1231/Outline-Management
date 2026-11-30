@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { useStore, toast } from "../../lib/store";
 import { buildSync, RUN_ORDER, SEC, type SyncItem, type SyncSec } from "../../lib/outline";
 import { Empty } from "../../components/ui";
-import { CharActions, DetailChars, SimpleChars } from "./Chars";
+import { CharActions, DetailChars, RevealChars, SimpleChars, type CharMode } from "./Chars";
 import { Tree, TreeActions, type Sel } from "./Tree";
 import { EventActions, Events } from "./Events";
 import { Plan, PlanActions } from "./Plan";
@@ -14,7 +14,7 @@ export type Say = (node: ReactNode) => void;
 type Tab = "chars" | "tree" | "events" | "plan";
 
 const HINT: Record<Tab, string> = {
-  chars: "每个人物卡都可以点「AI 起草空白项」，或点「从正文整理人物」从已写章节里提取。AI 写的内容是浅黄底，你改过之后变回普通底色。字段名旁边的「锁定 / 随剧情变化」可以点击切换：外貌默认锁定，正文写出矛盾会报错；如果剧情里要毁容、换装，把它改成随剧情变化。「详细版」有 12 组完整档案、人设时间轴、知情范围和称呼表。",
+  chars: "每个人物卡都可以点「AI 起草空白项」，或点「从正文整理人物」从已写章节里提取。AI 写的内容是浅黄底，你改过之后变回普通底色。字段名旁边的「锁定 / 随剧情变化」可以点击切换：外貌默认锁定，正文写出矛盾会报错；如果剧情里要毁容、换装，把它改成随剧情变化。「详细版」有 11 组完整档案、身份摘要、人设时间轴、知情范围和称呼表。隐藏身份写在「身份摘要」里：AI 知道，到揭示章之前不写进正文；「揭示表」看全书的揭示安排。",
   tree: "拖动 ⋮⋮ 调整章节和场景顺序，点章或场景在右边编辑。「详细版」放开视角、故事时间、地点、转折、结果、情绪、信息揭示等全部字段。「同步」可以把大纲导入时间线和篇幅规划，也能反过来导入。",
   events: "事件按故事内的时间排。伏笔的埋和收也是事件。点任一事件打开事件卡，「详细版」可以写起因、经过、结果、影响、信息揭示和前后因果。「同步」会把还没进大纲的事件变成场景，也会把大纲里的场景加进时间线。",
   plan: "给每个事件段定总章数和阶段，段与段之间留几章过渡。拖动标尺上的竖线，或直接改数字。「同步到大纲」会给章节标上所属阶段、补建空章；大纲里改了章的归属，也能回写到这里。",
@@ -62,7 +62,7 @@ const GUIDES: Record<Tab, { title: string; steps: ReactNode[]; tip?: ReactNode }
 
 export default function Outline() {
   const [tab, setTab] = useState<Tab>("tree");
-  const [cmode, setCmode] = useState<"simple" | "detail">("simple");
+  const [cmode, setCmode] = useState<CharMode>("simple");
   const [omode, setOmode] = useState<"simple" | "detail">("simple");
   const [emode, setEmode] = useState<"simple" | "detail">("simple");
   const vols = useStore((s) => s.vols);
@@ -131,7 +131,7 @@ export default function Outline() {
       <Guide id={"outline-" + tab} {...GUIDES[tab]} />
       <div className="grid-ol">
         <div>
-          {tab === "chars" && (cmode === "simple" ? <SimpleChars say={say} /> : <DetailChars say={say} />)}
+          {tab === "chars" && (cmode === "simple" ? <SimpleChars say={say} /> : cmode === "reveal" ? <RevealChars /> : <DetailChars say={say} />)}
           {tab === "tree" && (
             <Tree
               mode={omode}

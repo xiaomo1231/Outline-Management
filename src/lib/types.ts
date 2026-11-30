@@ -42,6 +42,8 @@ export interface Scene {
   /** 从哪里导入的，例如「时间线」 */
   from?: string;
   ai?: boolean;
+  /** 这一场要揭示的人物隐藏设定（CharSecret.id） */
+  rv?: Id[];
 }
 
 export interface Chapter {
@@ -64,6 +66,8 @@ export interface Chapter {
   /** AI 生成的章节摘要（记忆系统用） */
   summary?: string;
   summaryAt?: number;
+  /** 作者在写作页对隐藏设定的确认：1 本章揭示，0 本章不揭示（压过计划和大纲判断） */
+  rvx?: Record<Id, 0 | 1>;
 }
 
 export interface Volume {
@@ -140,6 +144,36 @@ export interface CharChange {
 
 export type RevealState = "未揭示" | "部分揭示" | "已揭示";
 
+/**
+ * 身份摘要里的一条隐藏设定：AI 写正文时知道，但揭示之前不能写破。
+ * 揭示章：实际揭示章 / 计划揭示章 / 场景卡里选的揭示 / 作者在写作页确认的，取最早的一章。
+ */
+export interface CharSecret {
+  id: Id;
+  /** 身份 / 出身 / 能力 / 关系 / 其他 */
+  kind: string;
+  /** 真相 */
+  truth: string;
+  /** 对外称呼：用化名时正文里叫他什么 */
+  cover?: string;
+  /** 允许埋的暗示（以及已经埋下的），没写就不加任何暗示 */
+  hint?: string;
+  /** 泄露关键词，顿号分隔：揭示之前正文里出现就报 */
+  words?: string;
+  /** 计划揭示章 */
+  plan?: Id | null;
+  /** 实际揭示章：归档时核对正文后记下，"start" 表示一开始就公开 */
+  done?: Id | null;
+  /** 揭示给哪些人物（读者总会知道） */
+  to?: string[];
+  /** 揭示之前就知情的人：从哪一章起知道（null 一开始就知道） */
+  known?: { name: string; ch: Id | null }[];
+  /** "hide"：连 AI 也不告诉，只做泄露检查 */
+  ai?: "hide";
+  /** 归档时发现揭示之前就被写破的地方（每章一条，重新归档时替换） */
+  leak?: { ch: Id; quote: string }[];
+}
+
 export interface Character {
   id: Id;
   role: string;
@@ -157,7 +191,9 @@ export interface Character {
   /** 按章节记录的变化 */
   changes?: CharChange[];
   /** 知情范围：从哪一章起知道什么 */
-  knows?: { secret: string; ch: Id | null }[];
+  knows?: { secret: string; ch: Id | null; sec?: Id }[];
+  /** 身份摘要：隐藏身份、出身、能力、关系 */
+  secrets?: CharSecret[];
   /** 状态：死亡后出场会报错 */
   dead?: Id | null;
   /** 作者为单个字段改的「锁定 / 随剧情变化」，不填就用字段默认 */

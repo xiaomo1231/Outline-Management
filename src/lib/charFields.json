@@ -325,42 +325,6 @@
   ]
  },
  {
-  "id": "hidden",
-  "name": "隐藏属性",
-  "note": "每项都可以标“未揭示”和计划在第几章揭示。未揭示的内容不会出现在 AI 写的正文和对白里。",
-  "fields": [
-   {
-    "k": "hid_id",
-    "label": "隐藏身份",
-    "hint": "",
-    "flag": "hid"
-   },
-   {
-    "k": "hid_ab",
-    "label": "隐藏能力",
-    "hint": "",
-    "flag": "hid"
-   },
-   {
-    "k": "hid_blood",
-    "label": "隐藏出身 / 血统",
-    "hint": "",
-    "flag": "hid"
-   },
-   {
-    "k": "hid_rel",
-    "label": "隐藏关系",
-    "hint": "和谁有不为人知的关系",
-    "flag": "hid"
-   },
-   {
-    "k": "hid_hint",
-    "label": "已经埋下的暗示",
-    "hint": "在哪几章给过读者线索"
-   }
-  ]
- },
- {
   "id": "ability",
   "name": "能力",
   "note": "",
