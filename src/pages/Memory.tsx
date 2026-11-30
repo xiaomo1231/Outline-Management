@@ -64,7 +64,7 @@ export default function Memory() {
           "章节归档：每章写完、改过之后，AI 在后台给这一章写摘要、记下章末每个人物的状态、新事实和人设变化（每章约一分钱）。生成大纲和正文时的“前文”就读这些。",
           "每日整理：每天到点（默认 22:05）自动把今天写的内容归档进记忆。分两步：",
           "自动整理：不花钱，负责备份、统计哪些记忆被用到、调整记忆的远近层级。",
-          "AI 整理：调 DeepSeek（会花一点 API 费），补归档漏掉的章、写写作日记、整理核心摘要和设定集。每晚自动跑默认关，可以在设置里打开；在这里点「现在整理」会立刻跑一次。",
+          "AI 整理：调 AI 接口（会花一点 API 费），补归档漏掉的章、写写作日记、整理核心摘要和设定集。每晚自动跑默认关，可以在设置里打开；在这里点「现在整理」会立刻跑一次。",
           "核心摘要：每次调用 AI 都会带上的一页“这本书的要点”，越短越准。",
           "设定集：已经定下、以后不能推翻的设定和事实，AI 检查矛盾时会对照它。",
         ]}
@@ -134,7 +134,7 @@ function HealthTab({ work, refresh }: { work: string; refresh: () => void }) {
         {step && <p className="legend">{step}……</p>}
         {prefsReady && !prefs.autoModel && (
           <div className="lint" style={{ marginTop: 10, padding: "8px 10px", borderRadius: 6, background: "var(--seal-soft)" }}>
-            <b>每晚的 AI 整理没打开。</b>白天写完的章仍会自动归档（需要填好 DeepSeek 密钥），但写作日记、核心摘要、设定集不会每晚更新，漏归档的章也不会每晚补上。
+            <b>每晚的 AI 整理没打开。</b>白天写完的章仍会自动归档（需要填好 AI 密钥），但写作日记、核心摘要、设定集不会每晚更新，漏归档的章也不会每晚补上。
             <label style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 6 }}>
               <input type="checkbox" checked={prefs.autoModel} onChange={(e) => setPrefs({ ...prefs, autoModel: e.target.checked })} /> 每日整理时顺便跑 AI 整理（会花一点 API 费）
             </label>
@@ -142,7 +142,7 @@ function HealthTab({ work, refresh }: { work: string; refresh: () => void }) {
         )}
         <ArchivePanel work={work} />
         <p className="legend">
-          每天 {prefs.dailyAt} 自动做每日整理；关闭应用时、下次打开发现漏跑时也会补跑。自动整理不花 API 费；AI 整理调 DeepSeek，补归档漏掉的章、写日记、整理核心摘要和设定集。
+          每天 {prefs.dailyAt} 自动做每日整理；关闭应用时、下次打开发现漏跑时也会补跑。自动整理不花 API 费；AI 整理调 AI 接口，补归档漏掉的章、写日记、整理核心摘要和设定集。
         </p>
       </div>
       <div className="panel">

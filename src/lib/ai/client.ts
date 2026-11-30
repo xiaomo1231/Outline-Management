@@ -3,7 +3,41 @@ import { addUsage, getSetting } from "../repo";
 import { getSecret } from "../secret";
 import { today } from "../util";
 
+/** 接入哪家的接口。都走 OpenAI 兼容的 /chat/completions */
+export type Provider = "deepseek" | "gemini" | "custom";
+
+export interface ProviderInfo {
+  name: string;
+  baseUrl: string;
+  model: string;
+  writeModel: string;
+  /** 申请密钥的网页 */
+  keyUrl?: string;
+  keyHint: string;
+}
+export const PROVIDERS: Record<Provider, ProviderInfo> = {
+  deepseek: { name: "DeepSeek", baseUrl: "https://api.deepseek.com", model: "deepseek-chat", writeModel: "deepseek-chat", keyUrl: "https://platform.deepseek.com/api_keys", keyHint: "sk-…" },
+  gemini: {
+    name: "Gemini",
+    baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+    model: "gemini-flash-latest",
+    writeModel: "gemini-pro-latest",
+    keyUrl: "https://aistudio.google.com/apikey",
+    keyHint: "AIza…",
+  },
+  custom: { name: "自定义接口", baseUrl: "", model: "", writeModel: "", keyHint: "没有密钥可以不填" },
+};
+const isProvider = (p: unknown): p is Provider => p === "deepseek" || p === "gemini" || p === "custom";
+
+/** 某家接口的地址和模型；切换服务商时把原来那家的存起来，切回去还在 */
+export interface ProviderProfile {
+  baseUrl: string;
+  model: string;
+  writeModel: string;
+}
+
 export interface AiSettings {
+  provider: Provider;
   baseUrl: string;
   /** 日常用的模型：起草、梳理、聊天 */
   model: string;
@@ -12,22 +46,61 @@ export interface AiSettings {
   temperature: number;
   /** 每天的 token 上限，0 表示不限 */
   dailyLimit: number;
+  profiles?: Partial<Record<Provider, ProviderProfile>>;
 }
-export const DEFAULT_AI: AiSettings = { baseUrl: "https://api.deepseek.com", model: "deepseek-chat", writeModel: "deepseek-chat", temperature: 1.0, dailyLimit: 0 };
+export const DEFAULT_AI: AiSettings = { provider: "deepseek", baseUrl: "https://api.deepseek.com", model: "deepseek-chat", writeModel: "deepseek-chat", temperature: 1.0, dailyLimit: 0 };
 
 export async function aiSettings(): Promise<AiSettings> {
-  return normAi({ ...DEFAULT_AI, ...(await getSetting<Partial<AiSettings>>("ai", {})) });
+  const saved = await getSetting<Partial<AiSettings>>("ai", {});
+  // 没存的字段按所选服务商的默认值补，不要拿 DeepSeek 的模型名去调 Gemini
+  const pre = PROVIDERS[isProvider(saved.provider) ? saved.provider : "deepseek"];
+  return normAi({ ...DEFAULT_AI, baseUrl: pre.baseUrl, model: pre.model, writeModel: pre.writeModel, ...saved });
 }
 
 /** 设置里填错的值规整一下：温度夹到 0–2，模型名去空格、空了用默认 */
 export function normAi(a: AiSettings): AiSettings {
   const t = Number(a.temperature);
+  const provider = isProvider(a.provider) ? a.provider : "deepseek";
+  const pre = PROVIDERS[provider];
+  // Gemini 的地址是固定的；其他的空了用默认
+  const baseUrl = provider === "gemini" ? pre.baseUrl : String(a.baseUrl ?? "").trim() || pre.baseUrl;
+  const model = String(a.model ?? "").trim() || pre.model;
   return {
     ...a,
-    model: String(a.model ?? "").trim() || DEFAULT_AI.model,
-    writeModel: String(a.writeModel ?? "").trim() || DEFAULT_AI.writeModel,
+    provider,
+    baseUrl,
+    model,
+    // 自定义接口没有默认模型，写正文的模型空着就跟日常模型一样
+    writeModel: String(a.writeModel ?? "").trim() || pre.writeModel || model,
     temperature: Number.isFinite(t) ? Math.min(2, Math.max(0, t)) : DEFAULT_AI.temperature,
   };
+}
+
+/** 切换服务商：存下当前这家的地址和模型，换上目标那家上次用的（没有就用默认） */
+export function switchProvider(a: AiSettings, to: Provider): AiSettings {
+  if (a.provider === to) return a;
+  const profiles = { ...a.profiles, [a.provider]: { baseUrl: a.baseUrl, model: a.model, writeModel: a.writeModel } };
+  const pre = PROVIDERS[to];
+  const p = profiles[to] ?? { baseUrl: pre.baseUrl, model: pre.model, writeModel: pre.writeModel };
+  return { ...a, provider: to, profiles, ...p };
+}
+
+/** 各家的密钥分开存，切换服务商不会丢 */
+export const keyName = (p: Provider) => p;
+
+export function providerName(a: Pick<AiSettings, "provider">): string {
+  return PROVIDERS[a.provider]?.name ?? "AI 接口";
+}
+
+/** 能不能调 AI：有密钥，或者是不需要密钥的自定义接口（比如本机的 Ollama） */
+export async function aiReady(): Promise<boolean> {
+  try {
+    const cfg = await aiSettings();
+    if (cfg.provider === "custom") return !!cfg.baseUrl;
+    return !!(await getSecret(keyName(cfg.provider)));
+  } catch {
+    return false;
+  }
 }
 
 export class AiError extends Error {
@@ -69,16 +142,27 @@ async function doFetch(url: string, init: RequestInit): Promise<Response> {
 
 async function prepare() {
   const cfg = await aiSettings();
-  const key = await getSecret("deepseek");
-  if (!key) throw new AiError("还没有填 DeepSeek 密钥，请到「设置」里填写。", "nokey");
+  const name = providerName(cfg);
+  if (!cfg.baseUrl) throw new AiError("还没有填自定义接口的地址，请到「设置」里填写。", "nokey");
+  if (!cfg.model) throw new AiError("还没有填模型名，请到「设置 → AI 接口」里填写。", "nokey");
+  const key = await getSecret(keyName(cfg.provider));
+  if (!key && cfg.provider !== "custom") throw new AiError(`还没有填 ${name} 密钥，请到「设置」里填写。`, "nokey");
   if (cfg.dailyLimit > 0) {
     const { getUsage } = await import("../repo");
     // 只看今天的用量；最近一条记录可能是哪天的
     const u = (await getUsage(1))[0];
     if (u && u.day === today() && u.prompt + u.completion > cfg.dailyLimit) throw new AiError(`今天的用量已经超过你设的上限（${cfg.dailyLimit} token），可以在「设置」里调整。`, "limit");
   }
-  return { cfg, key };
+  return { cfg, key, name };
 }
+
+function headers(key: string): Record<string, string> {
+  const h: Record<string, string> = { "Content-Type": "application/json" };
+  if (key) h.Authorization = "Bearer " + key;
+  return h;
+}
+
+const endpoint = (cfg: AiSettings, path: string) => cfg.baseUrl.replace(/\/+$/, "") + path;
 
 export interface ChatOpts {
   model?: "main" | "write";
@@ -97,7 +181,7 @@ export interface ChatResult {
 }
 
 export async function chat(messages: Msg[], o: ChatOpts = {}): Promise<ChatResult> {
-  const { cfg, key } = await prepare();
+  const { cfg, key, name } = await prepare();
   const body: any = {
     model: o.model === "write" ? cfg.writeModel : cfg.model,
     messages,
@@ -108,52 +192,68 @@ export async function chat(messages: Msg[], o: ChatOpts = {}): Promise<ChatResul
   if (o.json) body.response_format = { type: "json_object" };
   if (o.tools?.length) body.tools = o.tools;
   if (o.onDelta) body.stream_options = { include_usage: true };
-  let res: Response;
-  try {
-    res = await doFetch(cfg.baseUrl.replace(/\/$/, "") + "/chat/completions", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: "Bearer " + key },
-      body: JSON.stringify(body),
-      signal: o.signal,
-    });
-  } catch (e: any) {
-    if (e?.name === "AbortError") throw new AiError("已停止", "abort");
-    throw new AiError("连不上 DeepSeek：" + (e?.message || e), "net");
+  const send = async () => {
+    try {
+      return await doFetch(endpoint(cfg, "/chat/completions"), { method: "POST", headers: headers(key), body: JSON.stringify(body), signal: o.signal });
+    } catch (e: any) {
+      if (e?.name === "AbortError") throw new AiError("已停止", "abort");
+      throw new AiError(`连不上 ${name}：` + (e?.message || e), "net");
+    }
+  };
+  let res = await send();
+  // 有的兼容接口不认 response_format，去掉再试一次；提示词里本来就要求返回 JSON
+  if (res.status === 400 && body.response_format) {
+    delete body.response_format;
+    res = await send();
   }
-  if (!res.ok) await httpError(res);
+  if (!res.ok) await httpError(res, name);
   // 流式的用量在 readStream 里记，截断报错前也要记上
-  if (o.onDelta && res.body) return readStream(res, o.onDelta, o.signal);
-  const j = await readJson(res);
+  if (o.onDelta && res.body) return readStream(res, o.onDelta, o.signal, name);
+  const j = await readJson(res, name);
   const m = j.choices?.[0]?.message;
-  if (!m) throw new AiError("DeepSeek 返回的内容无法识别，请稍后重试。" + (j.error?.message ? "（" + String(j.error.message).slice(0, 200) + "）" : ""), "parse");
+  if (!m) throw new AiError(`${name} 返回的内容无法识别，请稍后重试。` + (j.error?.message ? "（" + String(j.error.message).slice(0, 200) + "）" : ""), "parse");
   const out: ChatResult = { content: m.content ?? "", toolCalls: m.tool_calls ?? [], usage: j.usage ?? null };
   if (out.usage) await addUsage(out.usage.prompt_tokens, out.usage.prompt_cache_hit_tokens ?? 0, out.usage.completion_tokens).catch(() => {});
   return out;
 }
 
 /** 非 2xx：按状态码给出能看懂的原因 */
-async function httpError(res: Response): Promise<never> {
+async function httpError(res: Response, name = "AI 接口"): Promise<never> {
   const t = await res.text().catch(() => "");
-  const hint = res.status === 401 ? "密钥不对或已失效。" : res.status === 402 ? "DeepSeek 账户余额不足。" : res.status === 429 ? "请求太频繁，稍后再试。" : "";
-  throw new AiError(`DeepSeek 返回 ${res.status}。${hint}${t.slice(0, 200)}`, "http");
+  const hint = /location is not supported/i.test(t)
+    ? "Google 不对你当前所在的地区开放 Gemini 接口，需要换个能用的网络（比如开系统代理）再试。"
+    : /api key not valid|API_KEY_INVALID/i.test(t)
+      ? "密钥不对或已失效。"
+      : res.status === 401
+        ? "密钥不对或已失效。"
+        : res.status === 403
+          ? "密钥没有权限，或这个地区不能用。"
+        : res.status === 402
+          ? "账户余额不足。"
+          : res.status === 404
+            ? "接口地址或模型名不对，检查一下设置。"
+            : res.status === 429
+              ? "请求太频繁或额度用完了，稍后再试。"
+              : "";
+  throw new AiError(`${name} 返回 ${res.status}。${hint}${t.slice(0, 200)}`, "http");
 }
 
 /** 200 但包体不是 JSON（网关页面、空包体）时给可读的提示 */
-async function readJson(res: Response): Promise<any> {
+async function readJson(res: Response, name = "AI 接口"): Promise<any> {
   try {
     const j = await res.json();
     if (j && typeof j === "object") return j;
   } catch {
     /* 下面统一报错 */
   }
-  throw new AiError("DeepSeek 返回的内容无法识别，请稍后重试。", "parse");
+  throw new AiError(`${name} 返回的内容无法识别，请稍后重试。`, "parse");
 }
 
 function isAbort(e: any, signal?: AbortSignal) {
   return e?.name === "AbortError" || !!signal?.aborted;
 }
 
-async function readStream(res: Response, onDelta: (t: string) => void, signal?: AbortSignal): Promise<ChatResult> {
+async function readStream(res: Response, onDelta: (t: string) => void, signal?: AbortSignal, name = "AI 接口"): Promise<ChatResult> {
   const reader = res.body!.getReader();
   const dec = new TextDecoder();
   let buf = "";
@@ -169,7 +269,7 @@ async function readStream(res: Response, onDelta: (t: string) => void, signal?: 
       r = await reader.read();
     } catch (e: any) {
       if (isAbort(e, signal)) throw new AiError("已停止", "abort");
-      throw new AiError("和 DeepSeek 的连接中途断开，结果可能不完整，请重试。", "net");
+      throw new AiError(`和 ${name} 的连接中途断开，结果可能不完整，请重试。`, "net");
     }
     const { done, value } = r;
     if (done) break;
@@ -207,7 +307,7 @@ async function readStream(res: Response, onDelta: (t: string) => void, signal?: 
   if (usage) await addUsage(usage.prompt_tokens, usage.prompt_cache_hit_tokens ?? 0, usage.completion_tokens).catch(() => {});
   if (signal?.aborted) throw new AiError("已停止", "abort");
   if (finish === "length") throw new AiError("AI 输出到了长度上限，后面被截断了，结果不完整。", "parse");
-  if (!gotDone && !finish) throw new AiError("和 DeepSeek 的连接中途断开，结果可能不完整，请重试。", "net");
+  if (!gotDone && !finish) throw new AiError(`和 ${name} 的连接中途断开，结果可能不完整，请重试。`, "net");
   return { content, toolCalls: tools.filter(Boolean), usage };
 }
 
@@ -226,16 +326,17 @@ export async function chatJson<T>(messages: Msg[], o: ChatOpts = {}): Promise<T>
 }
 
 export async function listModels(): Promise<string[]> {
-  const { cfg, key } = await prepare();
+  const { cfg, key, name } = await prepare();
   let res: Response;
   try {
-    res = await doFetch(cfg.baseUrl.replace(/\/$/, "") + "/models", { headers: { Authorization: "Bearer " + key } });
+    res = await doFetch(endpoint(cfg, "/models"), { headers: headers(key) });
   } catch (e: any) {
-    throw new AiError("连不上 DeepSeek：" + (e?.message || e), "net");
+    throw new AiError(`连不上 ${name}：` + (e?.message || e), "net");
   }
-  if (!res.ok) await httpError(res);
-  const j = await readJson(res);
-  return (Array.isArray(j.data) ? j.data : []).map((m: any) => m.id);
+  if (!res.ok) await httpError(res, name);
+  const j = await readJson(res, name);
+  // Gemini 列出来的是 models/gemini-…，调用时用不带前缀的名字
+  return (Array.isArray(j.data) ? j.data : []).map((m: any) => String(m?.id ?? "").replace(/^models\//, "")).filter(Boolean);
 }
 
 export function errText(e: unknown): string {

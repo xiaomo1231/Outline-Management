@@ -1,6 +1,6 @@
 # 墨枢
 
-Windows 桌面小说写作工具。AI 用你自己的 DeepSeek 密钥，所有作品只存在你的电脑上。
+Windows 桌面小说写作工具。AI 用你自己的密钥（DeepSeek、Gemini，或任何 OpenAI 兼容接口），所有作品只存在你的电脑上。
 
 ## 能做什么
 
@@ -23,7 +23,7 @@ Windows 桌面小说写作工具。AI 用你自己的 DeepSeek 密钥，所有�
 
 需要 Windows 10/11（自带 WebView2 运行库）。
 
-第一次打开后到「设置」里填 DeepSeek API 密钥，点「测试连接并获取模型」。密钥存在 Windows 凭据管理器里，不进数据库。
+第一次打开后到「设置 → AI 接口」选服务商、填密钥，点「测试连接并获取模型」。密钥存在 Windows 凭据管理器里，不进数据库。
 
 数据在 `%APPDATA%\app.moshu.writer\` 下，数据库是 `moshu.db`，备份在 `backups` 文件夹：每天结账、关窗、写作时每 2 小时各备份一次，最近 24 份全留，另外 14 天里每天留一份。「设置 → 备份与恢复」可以整库恢复、从某份备份里取回单章，也可以设一个第二备份目录（例如网盘同步文件夹）。不要把 `moshu.db` 本身放进网盘同步，换电脑请用作品包。
 
@@ -57,6 +57,6 @@ npm run tauri build  # 打包安装程序
 代码结构：
 
 - `src/lib/` 数据层（SQLite / 浏览器里用 sql.js）、大纲同步、篇幅规划、记忆、风格
-- `src/lib/ai/` DeepSeek 接口、上下文组装、各项 AI 任务、每日结账
+- `src/lib/ai/` AI 接口（DeepSeek / Gemini / 自定义）、上下文组装、各项 AI 任务、每日结账
 - `src/pages/` 各页面，`src/components/` 编辑器标记、风格搭建器、AI 助手
 - `src-tauri/` 桌面壳（密钥存储、插件权限）

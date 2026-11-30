@@ -105,7 +105,7 @@ jobs:
             - **安装版**：`moshu_*_x64-setup.exe`，双击安装。
             - **免安装版**：`moshu_*_x64-portable.zip`，解压后双击「墨枢.exe」运行。（`moshu_*_x64-portable.exe` 是给自动更新用的，不用手动下载）
 
-            需要 Windows 10/11（自带 WebView2 运行库）。第一次打开后到「设置」里填 DeepSeek API 密钥。
+            需要 Windows 10/11（自带 WebView2 运行库）。第一次打开后到「设置 → AI 接口」选服务商（DeepSeek、Gemini 或自定义的 OpenAI 兼容接口）并填密钥。
 
             ## 从旧版本更新
 

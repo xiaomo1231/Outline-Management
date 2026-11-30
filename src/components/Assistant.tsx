@@ -417,7 +417,7 @@ export default function Assistant() {
       {preview != null && (
         <div className="assist-preview">
           <div className="bar">
-            <b>这次要发给 DeepSeek 的资料</b>
+            <b>这次要发给 AI 的资料</b>
             <button className="x" type="button" onClick={() => setPreview(null)}>
               ×
             </button>

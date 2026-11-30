@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { toast } from "../lib/store";
 import { getSecret, setSecret } from "../lib/secret";
-import { DEFAULT_AI, listModels, chat, errText, normAi, type AiSettings } from "../lib/ai/client";
+import { DEFAULT_AI, PROVIDERS, keyName, listModels, chat, errText, normAi, switchProvider, type AiSettings, type Provider } from "../lib/ai/client";
 import type { WriteLimit } from "../lib/types";
 import { levelName } from "../lib/limits";
 import { EDITOR_DEFAULT, MEM_DEFAULT, RESIDENT_MAX, RESIDENT_MIN, residentLimitOf, useSetting, type EditorPrefs, type MemPrefs } from "../lib/hooks";
@@ -25,8 +25,15 @@ export default function Settings() {
   const [usage, setUsage] = useState<Awaited<ReturnType<typeof repo.getUsage>>>([]);
   const [dir, setDir] = useState<string | null>(null);
 
+  const pv = PROVIDERS[ai.provider] ?? PROVIDERS.deepseek;
+  const sname = keyName(ai.provider ?? "deepseek");
   useEffect(() => {
-    getSecret("deepseek").then((k) => setHasKey(!!k));
+    getSecret(sname).then(
+      (k) => setHasKey(!!k),
+      () => setHasKey(false),
+    );
+  }, [sname]);
+  useEffect(() => {
     repo.getUsage(30).then(setUsage);
     getDb().then((d) => d.dir()).then(setDir);
   }, []);
@@ -36,15 +43,37 @@ export default function Settings() {
   return (
     <section className="view settings">
       <div className="panel">
-        <h3>DeepSeek</h3>
+        <h3>AI 接口</h3>
+        <div className="seg" role="group" aria-label="AI 服务商" style={{ maxWidth: 420 }}>
+          {(Object.keys(PROVIDERS) as Provider[]).map((p) => (
+            <button
+              key={p}
+              type="button"
+              aria-pressed={ai.provider === p}
+              onClick={() => {
+                setAi(switchProvider(normAi(ai), p));
+                setKey("");
+                setModels([]);
+                setMsg("");
+              }}
+            >
+              {PROVIDERS[p].name}
+            </button>
+          ))}
+        </div>
         <div className="meta-row">
           <label>
-            API 密钥 {hasKey && <span className="chip">已保存</span>}
-            <input type="password" value={key} placeholder={hasKey ? "已保存，重新填写会覆盖" : "sk-…"} onChange={(e) => setKey(e.target.value)} autoComplete="off" />
+            {pv.name} 密钥 {hasKey && <span className="chip">已保存</span>}
+            <input type="password" value={key} placeholder={hasKey ? "已保存，重新填写会覆盖" : pv.keyHint} onChange={(e) => setKey(e.target.value)} autoComplete="off" />
           </label>
           <label>
             接口地址
-            <input value={ai.baseUrl} onChange={(e) => setAi({ ...ai, baseUrl: e.target.value })} />
+            <input
+              value={ai.provider === "gemini" ? pv.baseUrl : ai.baseUrl}
+              readOnly={ai.provider === "gemini"}
+              placeholder={ai.provider === "custom" ? "例如 https://api.openai.com/v1 或 http://localhost:11434/v1" : pv.baseUrl}
+              onChange={(e) => setAi({ ...ai, baseUrl: e.target.value })}
+            />
           </label>
         </div>
         <div className="addrow">
@@ -53,7 +82,7 @@ export default function Settings() {
             type="button"
             disabled={!key.trim()}
             onClick={async () => {
-              await setSecret("deepseek", key.trim());
+              await setSecret(sname, key.trim());
               setHasKey(true);
               setKey("");
               toast(isTauri ? "密钥已存进 Windows 凭据管理器" : "密钥已保存");
@@ -63,17 +92,26 @@ export default function Settings() {
           </button>
           <AsyncButton
             onClick={async () => {
+              setMsg("");
               try {
                 // 填了新密钥还没点保存，就先替作者存上
                 if (key.trim()) {
-                  await setSecret("deepseek", key.trim());
+                  await setSecret(sname, key.trim());
                   setHasKey(true);
                   setKey("");
                 }
-                const m = await listModels();
-                setModels(m);
-                const r = await chat([{ role: "user", content: "回复两个字：可以" }], { maxTokens: 10 });
-                setMsg(`连接正常。可用模型：${m.join("、")}。测试回复：${r.content}`);
+                // 有的接口不提供模型列表，拿不到也接着测
+                let m: string[] = [];
+                let listErr = "";
+                try {
+                  m = await listModels();
+                  setModels(m);
+                } catch (e) {
+                  listErr = errText(e);
+                }
+                // 不限输出长度：Gemini 等会先“思考”，限得太短会只剩思考没有回复
+                const r = await chat([{ role: "user", content: "回复两个字：可以" }]);
+                setMsg(`连接正常。${m.length ? `可用模型：${m.slice(0, 40).join("、")}${m.length > 40 ? ` 等 ${m.length} 个` : ""}。` : listErr ? "（没拿到模型列表，模型名请自己填。）" : ""}测试回复：${r.content.trim().slice(0, 40)}`);
               } catch (e) {
                 setMsg(errText(e));
               }
@@ -81,14 +119,19 @@ export default function Settings() {
           >
             测试连接并获取模型
           </AsyncButton>
+          {pv.keyUrl && (
+            <button className="btn" type="button" onClick={() => openReleasePage(pv.keyUrl!).catch((e) => toast("打不开网页：" + (e?.message || e)))}>
+              去申请 {pv.name} 密钥
+            </button>
+          )}
           {hasKey && (
             <button
               className="btn"
               type="button"
               style={{ marginLeft: "auto" }}
               onClick={async () => {
-                if (!confirm("删除已保存的 DeepSeek 密钥？删除后 AI 功能都用不了，要重新填写才能恢复。")) return;
-                await setSecret("deepseek", "");
+                if (!confirm(`删除已保存的 ${pv.name} 密钥？删除后用 ${pv.name} 的 AI 功能都用不了，要重新填写才能恢复。`)) return;
+                await setSecret(sname, "");
                 setHasKey(false);
                 toast("密钥已删除");
               }}
@@ -98,17 +141,23 @@ export default function Settings() {
           )}
         </div>
         <p className="legend">
-          墨枢的 AI 功能用的是 DeepSeek（深度求索）的接口。到 platform.deepseek.com 注册、充值后在「API keys」里创建一个密钥，粘贴到上面。按用量计费，写作日常用一般每天几分钱到几毛钱，下面的「用量」里能看到。
+          {ai.provider === "deepseek" &&
+            "DeepSeek（深度求索）：到 platform.deepseek.com 注册、充值后在「API keys」里创建一个密钥，粘贴到上面。按用量计费，写作日常用一般每天几分钱到几毛钱，下面的「用量」里能看到。"}
+          {ai.provider === "gemini" &&
+            "Gemini：点「去申请 Gemini 密钥」，用 Google 账号登录 Google AI Studio，点「Create API key」，复制粘贴到上面。AI Studio 的密钥有免费额度，超出后要在 AI Studio 里开结算；Gemini App 的会员（Google AI Pro 等）和 API 额度是两回事，不会抵扣 API 费用。国内网络要开能访问 Google 的系统代理才连得上。"}
+          {ai.provider === "custom" &&
+            "自定义接口：任何兼容 OpenAI 格式（/chat/completions）的服务都能接，比如 OpenAI、OpenRouter、硅基流动、月之暗面、通义千问的兼容模式，或者本机的 Ollama、LM Studio。接口地址填到 /v1 这一级（不要带 /chat/completions），模型名按服务商文档填。本机服务没有密钥可以不填。"}
+          {" "}三家的密钥分开保存，切换后原来的密钥和模型设置都还在。
         </p>
         {msg && <p className="legend">{msg}</p>}
         <div className="meta-row" style={{ marginTop: 10 }}>
           <label>
             日常模型（起草、梳理、聊天）
-            <input list="models" value={ai.model} onChange={(e) => setAi({ ...ai, model: e.target.value })} onBlur={() => setAi(normAi(ai))} />
+            <input list="models" value={ai.model} placeholder={pv.model || "必填，例如 gpt-4o-mini"} onChange={(e) => setAi({ ...ai, model: e.target.value })} onBlur={() => setAi(normAi(ai))} />
           </label>
           <label>
             写正文和深度检查用的模型
-            <input list="models" value={ai.writeModel} onChange={(e) => setAi({ ...ai, writeModel: e.target.value })} onBlur={() => setAi(normAi(ai))} />
+            <input list="models" value={ai.writeModel} placeholder={pv.writeModel || "空着就用日常模型"} onChange={(e) => setAi({ ...ai, writeModel: e.target.value })} onBlur={() => setAi(normAi(ai))} />
           </label>
           <label>
             创造性（temperature，0–2）
@@ -124,7 +173,11 @@ export default function Settings() {
             <option key={m} value={m} />
           ))}
         </datalist>
-        <p className="legend">模型名以 DeepSeek 官方当前提供的为准，点「测试连接」会列出你的账号能用的模型。密钥{isTauri ? "保存在 Windows 凭据管理器里，不进数据库" : "在浏览器调试版里存在本机浏览器"}。</p>
+        <p className="legend">
+          模型名以服务商当前提供的为准，点「测试连接」会列出你的账号能用的模型，输入框里也能下拉选。
+          {ai.provider === "gemini" && "默认的 gemini-flash-latest、gemini-pro-latest 会自动跟着 Google 换到最新版。"}
+          密钥{isTauri ? "保存在 Windows 凭据管理器里，不进数据库" : "在浏览器调试版里存在本机浏览器"}。
+        </p>
       </div>
 
       <div className="panel">
@@ -159,7 +212,7 @@ export default function Settings() {
             />
           </label>
           <p className="legend" style={{ gridColumn: "1 / -1", margin: 0 }}>
-            核心摘要是每次调用 AI 都会带上的“这本书的要点”，可以设 {RESIDENT_MIN.toLocaleString()}–{RESIDENT_MAX.toLocaleString()} 字，默认 10,000。调高能记住更多人物和剧情，但每次调用 AI 都要多带这些字，会多花钱：每多 1,000 字，每次调用大约多 0.1 分钱（按 DeepSeek 价格粗估，连续调用命中缓存时更便宜）。改完到「记忆」页点「现在整理」，就会按新上限重新整理。
+            核心摘要是每次调用 AI 都会带上的“这本书的要点”，可以设 {RESIDENT_MIN.toLocaleString()}–{RESIDENT_MAX.toLocaleString()} 字，默认 10,000。调高能记住更多人物和剧情，但每次调用 AI 都要多带这些字，会多花钱：每多 1,000 字，每次调用大约多 0.1 分钱（按 DeepSeek 价格粗估，换成其他服务商按它的价格算；连续调用命中缓存时更便宜）。改完到「记忆」页点「现在整理」，就会按新上限重新整理。
           </p>
           <label className="check">
             <span>
@@ -235,7 +288,7 @@ export default function Settings() {
                 ))}
               </tbody>
             </table>
-            <p className="legend">费用按 DeepSeek 官网当前价格乘以上面的 token 数计算。缓存命中的输入比普通输入便宜很多。</p>
+            <p className="legend">费用按你所用服务商官网当前价格乘以上面的 token 数计算。缓存命中的输入比普通输入便宜很多。</p>
           </>
         ) : (
           <Empty>还没有调用记录。</Empty>
