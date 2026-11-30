@@ -21,7 +21,10 @@ export function useSetting<T>(key: string, fallback: T): [T, (v: T) => void, boo
     v,
     (nv: T) => {
       setV(nv);
-      setSetting(key, nv);
+      // AI 设置一改，顶栏等处显示的模型名跟着变
+      Promise.resolve(setSetting(key, nv)).then(() => {
+        if (key === "ai" && typeof window !== "undefined") window.dispatchEvent(new Event("moshu:ai-changed"));
+      });
     },
     ready,
   ];

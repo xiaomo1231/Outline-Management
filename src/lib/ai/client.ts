@@ -103,6 +103,31 @@ export async function aiReady(): Promise<boolean> {
   }
 }
 
+/** 设置改了或调用了 AI 后发这个事件，界面上显示的模型名跟着刷新 */
+export const AI_CHANGED = "moshu:ai-changed";
+export function notifyAi() {
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(AI_CHANGED));
+}
+
+/** 最近一次实际调用：服务商名、请求的模型、接口返回的模型名（Gemini 的 latest 会返回具体版本） */
+export interface LastCall {
+  provider: string;
+  asked: string;
+  model: string;
+  at: number;
+}
+let lastCall: LastCall | null = null;
+export const getLastCall = () => lastCall;
+function noteCall(provider: string, asked: string, model: unknown) {
+  const m = typeof model === "string" && model.trim() ? model.trim().replace(/^models\//, "") : asked;
+  if (lastCall && lastCall.provider === provider && lastCall.asked === asked && lastCall.model === m) {
+    lastCall.at = Date.now();
+    return;
+  }
+  lastCall = { provider, asked, model: m, at: Date.now() };
+  notifyAi();
+}
+
 export class AiError extends Error {
   constructor(msg: string, public code: "nokey" | "http" | "net" | "limit" | "abort" | "parse") {
     super(msg);
@@ -208,8 +233,9 @@ export async function chat(messages: Msg[], o: ChatOpts = {}): Promise<ChatResul
   }
   if (!res.ok) await httpError(res, name);
   // 流式的用量在 readStream 里记，截断报错前也要记上
-  if (o.onDelta && res.body) return readStream(res, o.onDelta, o.signal, name);
+  if (o.onDelta && res.body) return readStream(res, o.onDelta, o.signal, name, (m) => noteCall(name, body.model, m));
   const j = await readJson(res, name);
+  noteCall(name, body.model, j.model);
   const m = j.choices?.[0]?.message;
   if (!m) throw new AiError(`${name} 返回的内容无法识别，请稍后重试。` + (j.error?.message ? "（" + String(j.error.message).slice(0, 200) + "）" : ""), "parse");
   const out: ChatResult = { content: m.content ?? "", toolCalls: m.tool_calls ?? [], usage: j.usage ?? null };
@@ -253,7 +279,7 @@ function isAbort(e: any, signal?: AbortSignal) {
   return e?.name === "AbortError" || !!signal?.aborted;
 }
 
-async function readStream(res: Response, onDelta: (t: string) => void, signal?: AbortSignal, name = "AI 接口"): Promise<ChatResult> {
+async function readStream(res: Response, onDelta: (t: string) => void, signal?: AbortSignal, name = "AI 接口", onModel?: (m: unknown) => void): Promise<ChatResult> {
   const reader = res.body!.getReader();
   const dec = new TextDecoder();
   let buf = "";
@@ -286,6 +312,10 @@ async function readStream(res: Response, onDelta: (t: string) => void, signal?: 
       }
       try {
         const j = JSON.parse(data);
+        if (onModel) {
+          onModel(j.model);
+          onModel = undefined;
+        }
         if (j.usage) usage = j.usage;
         if (j.choices?.[0]?.finish_reason) finish = j.choices[0].finish_reason;
         const d = j.choices?.[0]?.delta;

@@ -1,4 +1,5 @@
 import { mentioned } from "../lib/mention";
+import { ModelTag } from "../components/AiModel";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
@@ -1225,6 +1226,7 @@ function AiPanel({ panel, setPanel, insertInline, applySel, applyFill, addChange
           <span>AI {panel.op}{panel.done ? " · 已生成" : " · 生成中"}</span>
           {close}
         </h3>
+        <ModelTag kind="write" />
         <FocusUsed focus={panel.focus} />
         <AiResult text={panel.text} done={panel.done && !panel.err} limits={limits} opts={scanOpts} skip={panel.skip} empty={panel.done ? "" : "正在写……"} onFix={fix} onExcept={addExcept} />
         {panel.len && <LenMeter text={panel.text} target={panel.len} done={panel.done} />}
@@ -1269,6 +1271,7 @@ function AiPanel({ panel, setPanel, insertInline, applySel, applyFill, addChange
           <span>草稿区{panel.scene ? ` · ${panel.done ? "已生成" : "正在写"}「${panel.scene}」` : panel.done ? " · 已生成" : ""}</span>
           {close}
         </h3>
+        <ModelTag kind="write" />
         <FocusUsed focus={panel.focus} />
         <AiResult text={panel.text} done={panel.done && !panel.err} limits={limits} opts={scanOpts} empty={panel.done ? "" : "正在组装上下文……"} onFix={fix} onExcept={addExcept} />
         <LenMeter text={panel.text} target={panel.target} done={panel.done} />
