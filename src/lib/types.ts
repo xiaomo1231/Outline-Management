@@ -317,6 +317,8 @@ export interface StyleSetup {
   bans?: string;
   /** 本书的写作限制。undefined 表示还没从旧禁用清单迁移过 */
   limits?: WriteLimit[];
+  /** 已经自动加过的默认限制预设（作者删了就不再加） */
+  seeded?: string[];
   /** 本作品自建的风格块 */
   blocks: StyleBlock[];
 }

@@ -54,6 +54,15 @@ export const PRESETS: Preset[] = [
     hint: ["网络梗", "梗", "流行语", "沙雕"],
   },
   {
+    key: "english",
+    text: "不夹英文单词",
+    type: "用词语感",
+    level: "never",
+    want: "全文只用中文，想到英文词就换成中文说法（例如「lazily」写成「懒洋洋地」）；人名、设定里本来就是英文的照写",
+    words: [],
+    hint: ["英文", "英语", "外语", "中英"],
+  },
+  {
     key: "idiom",
     text: "不堆四字成语",
     type: "用词语感",
@@ -175,6 +184,44 @@ export function migrateBans(text: string | undefined): WriteLimit[] {
 /** 打开作品时用：还没有 limits 就从旧禁用清单转 */
 export function ensureLimits(limits: WriteLimit[] | undefined, bans: string | undefined): WriteLimit[] {
   return Array.isArray(limits) ? limits : migrateBans(bans);
+}
+
+/** 每本书默认带上的预设。作者删掉后不再加回来（seeded 里记着加过哪些） */
+export const DEFAULT_PRESETS = ["english"];
+
+export function seedLimits(limits: WriteLimit[], seeded: string[] | undefined): { limits: WriteLimit[]; seeded: string[] } {
+  const done = new Set(seeded ?? []);
+  let out = limits;
+  for (const key of DEFAULT_PRESETS) {
+    if (done.has(key)) continue;
+    done.add(key);
+    if (out.some((l) => l.preset === key)) continue;
+    const l = fromPreset(key);
+    if (l) out = [...out, l];
+  }
+  return { limits: out, seeded: [...done] };
+}
+
+/** 「不夹英文单词」：找中文里夹的英文字母串（两个字母起，含全角字母） */
+const LATIN = /[A-Za-z\uFF21-\uFF3A\uFF41-\uFF5A][A-Za-z\uFF21-\uFF3A\uFF41-\uFF5A'’-]*[A-Za-z\uFF21-\uFF3A\uFF41-\uFF5A]/g;
+/** 全大写的缩写（AI、CEO、NPC、DNA）不算 */
+const ABBR = /^[A-Z]{2,5}s?$/;
+
+/** 一段文字里出现过的英文字母串，用来收集人名、设定里本来就有的英文 */
+export function latinWords(text: string): string[] {
+  return [...new Set(text.match(LATIN) ?? [])];
+}
+
+export function findEnglish(text: string, allow: Iterable<string> = []): { word: string; from: number; to: number }[] {
+  const ok = new Set([...allow].map((w) => w.toLowerCase()));
+  const out: { word: string; from: number; to: number }[] = [];
+  LATIN.lastIndex = 0;
+  for (let m = LATIN.exec(text); m; m = LATIN.exec(text)) {
+    const w = m[0];
+    if (ABBR.test(w) || ok.has(w.toLowerCase())) continue;
+    out.push({ word: w, from: m.index, to: m.index + w.length });
+  }
+  return out;
 }
 
 /** 不同任务带哪些限制：写正文和聊天全带；排大纲和人设只带和情节、尺度、人物有关的 */
@@ -377,6 +424,8 @@ export interface ScanOpts {
   people?: { name: string; names: string[] }[];
   /** 本段/本章的视角人物 */
   pov?: string;
+  /** 人名、大纲、设定里本来就有的英文，「不夹英文单词」不标它们 */
+  known?: string[];
 }
 
 /**
@@ -392,6 +441,10 @@ export function scanLimits(text: string, limits: WriteLimit[] | undefined, opts:
   const quoteAt = (i: number) => quotes.find((q) => q.from <= i && i < q.to);
   for (const l of activeLimits(limits, "prose", opts.at)) {
     const found: LimitHit[] = [];
+    if (l.preset === "english") {
+      const allow = [...l.except, ...(opts.known ?? []), ...(opts.people ?? []).flatMap((p) => latinWords([p.name, ...p.names].join(" ")))];
+      for (const h of findEnglish(text, allow)) if (!l.words.includes(h.word)) found.push({ id: l.id, ...h });
+    }
     for (const w of l.words) {
       if (!w || l.except.includes(w)) continue;
       let i = text.indexOf(w);

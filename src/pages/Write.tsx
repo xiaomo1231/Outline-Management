@@ -7,7 +7,7 @@ import Placeholder from "@tiptap/extension-placeholder";
 import { AiEdit, AiText, AiTracker, AI_META, aiChars } from "../components/aiMarks";
 import { ScanHighlight, scanKey, setLimitScan } from "../components/scanDeco";
 import { AiResult, BanModal, NoteConflicts, marked } from "../components/LimitBits";
-import { scanLimits, splitLimitNote, type LimitHit, type ScanOpts } from "../lib/limits";
+import { latinWords, scanLimits, splitLimitNote, type LimitHit, type ScanOpts } from "../lib/limits";
 import { namesOf } from "../lib/mention";
 import type { WriteLimit } from "../lib/types";
 import { KeepCaret } from "../components/keepCaret";
@@ -193,7 +193,9 @@ export default function Write() {
   const scanOpts = useMemo<ScanOpts>(() => {
     const r = findChapter(vols, chapterId) ?? allChapters(vols)[0];
     const povs = [...new Set((r?.ch.scenes ?? []).map((s) => s.pov).filter(Boolean))] as string[];
-    return { at: atOf({ vols, chars }, r), people: chars.filter((c) => c.name.trim()).map((c) => ({ name: c.name.trim(), names: namesOf(c) })), pov: povs.length === 1 ? povs[0] : undefined };
+    // 大纲里本来就有的英文（设定名、地名等）不算夹英文
+    const known = latinWords(allChapters(vols).map((x) => [x.ch.title, olText(x.ch), ...x.ch.scenes.map((sc) => [sc.t, sc.goal, sc.conf, sc.place ?? ""].join(" "))].join(" ")).join(" "));
+    return { at: atOf({ vols, chars }, r), people: chars.filter((c) => c.name.trim()).map((c) => ({ name: c.name.trim(), names: namesOf(c) })), pov: povs.length === 1 ? povs[0] : undefined, known };
   }, [vols, chars, chapterId]);
 
   const extra = (kind: "pasted" | "ai", n: number) => {
