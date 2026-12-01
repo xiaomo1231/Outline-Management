@@ -303,6 +303,45 @@ function ctxNow(): Ctx | null {
   return { work: s.work, vols: s.vols, chars: s.chars, events: s.events, plan: s.plan, style: s.style, calls: s.calls, changesets: s.changesets };
 }
 
+/** 正在跑的归档，按章：同一章同时只跑一次，别处要等就等这一份 */
+const inflight = new Map<Id, Promise<Need | "error">>();
+
+/** 马上检查并归档一章，不排队；这一章正在归档就返回那一份 */
+function runNow(ch: Id, force = false): Promise<Need | "error"> {
+  const cur = inflight.get(ch);
+  if (cur) return cur;
+  const p = (async (): Promise<Need | "error"> => {
+    const c = ctxNow();
+    if (!c) return "none";
+    const r = findChapter(c.vols, ch);
+    if (!r) return "none";
+    const n = await need(ch, force);
+    if (n.need !== "new" && n.need !== "changed" && n.need !== "old") return n.need;
+    if (!(await hasKey())) {
+      if (force) throw new Error("还没有填 AI 密钥，请到「设置」里填写。");
+      return "none";
+    }
+    busy.add(ch);
+    bump();
+    try {
+      await archiveChapter(c, r, n.plain);
+      return n.need;
+    } catch (e) {
+      if (force) throw e;
+      console.warn("归档失败", e);
+      return "error";
+    } finally {
+      busy.delete(ch);
+      bump();
+    }
+  })();
+  inflight.set(ch, p);
+  p.finally(() => {
+    if (inflight.get(ch) === p) inflight.delete(ch);
+  }).catch(() => {});
+  return p;
+}
+
 /** 排队检查一章；同一章已经在排队就不重复排 */
 export function check(ch: Id, opts: { force?: boolean } = {}): Promise<Need | "error"> {
   const t = timers.get(ch);
@@ -314,29 +353,10 @@ export function check(ch: Id, opts: { force?: boolean } = {}): Promise<Need | "e
   queued.add(ch);
   const p = chain.then(async (): Promise<Need | "error"> => {
     queued.delete(ch);
-    const c = ctxNow();
-    if (!c) return "none";
-    const r = findChapter(c.vols, ch);
-    if (!r) return "none";
-    const n = await need(ch, opts.force);
-    if (n.need !== "new" && n.need !== "changed" && n.need !== "old") return n.need;
-    if (!(await hasKey())) {
-      if (opts.force) throw new Error("还没有填 AI 密钥，请到「设置」里填写。");
-      return "none";
-    }
-    busy.add(ch);
-    bump();
-    try {
-      await archiveChapter(c, r, n.plain);
-      return n.need;
-    } catch (e) {
-      if (opts.force) throw e;
-      console.warn("归档失败", e);
-      return "error";
-    } finally {
-      busy.delete(ch);
-      bump();
-    }
+    // 生成前已经抢先在跑这一章：等它跑完再看还要不要归档（多半不用了）
+    const cur = inflight.get(ch);
+    if (cur) await cur.catch(() => {});
+    return runNow(ch, opts.force);
   });
   chain = p.catch(() => {});
   return p;
@@ -431,32 +451,57 @@ export async function catchUpRecent(work: Id, n = 5): Promise<void> {
   for (const r of list.slice(0, n)) await check(r.ch.id).catch(() => {});
 }
 
+/** 生成前最多等前几章归档多久；超时就先用旧归档（或大纲）生成，归档在后台接着跑完 */
+export const FRESH_WAIT_MS = 15_000;
+
 /**
- * 生成前确保前几章的归档是新的：没归档、归档后改过、旧格式的，当场归档（后台正在归档的就等它）。
- * 出错不挡生成，前文退回用原文。返回补了几章。
+ * 生成前确保前几章的归档是新的：没归档、归档后改过、旧格式的，当场归档。
+ * 要补的几章一起跑，不排在后台队列后面；后台正在归档的就等那一份。最多等 waitMs，超时不挡生成。
+ * 出错不挡生成，前文退回用旧归档或原文。返回等到的、补好的章数。
  */
-export async function ensureFresh(work: Id, no: number, n = 3, onStep?: (s: string) => void, signal?: AbortSignal): Promise<number> {
+export async function ensureFresh(work: Id, no: number, n = 3, onStep?: (s: string) => void, signal?: AbortSignal, waitMs = FRESH_WAIT_MS): Promise<number> {
   if (!(await hasKey())) return 0;
   const say = onStep ?? ((s: string) => toast(s + "，整理完再生成……"));
   const texts = new Map((await repo.allTexts(work)).map((t) => [t.id, t]));
   const before = allChapters(useStore.getState().vols).filter((x) => x.no < no && texts.get(x.ch.id)?.plain?.trim()).slice(-n);
-  let done = 0;
+  const nos: number[] = [];
+  const jobs: Promise<boolean>[] = [];
+  const ok = (x: Need | "error") => x === "new" || x === "changed" || x === "old";
   for (const r of before) {
-    // 作者点了「停止」：不再补后面的章（正在跑的那一章归档照常存好）
     if (signal?.aborted) break;
-    const nd = await need(r.ch.id);
-    if (nd.need === "none" || nd.need === "same") {
-      // 后台正在归档这一章：等它跑完
-      if (busy.has(r.ch.id) || queued.has(r.ch.id)) await chain;
-      continue;
+    // 后台正在归档这一章：等那一份，不重复调
+    let p = inflight.get(r.ch.id);
+    if (!p) {
+      const nd = await need(r.ch.id);
+      if (nd.need === "none" || nd.need === "same") continue;
+      p = runNow(r.ch.id, true);
     }
-    say(`先整理第${r.no}章`);
-    try {
-      const x = await check(r.ch.id, { force: true });
-      if (x === "new" || x === "changed" || x === "old") done++;
-    } catch (e) {
-      console.warn("生成前归档失败", e);
-    }
+    nos.push(r.no);
+    jobs.push(
+      p.then(ok, (e) => {
+        console.warn("生成前归档失败", e);
+        return false;
+      }),
+    );
   }
+  if (!jobs.length) return 0;
+  say(`先整理第${nos.join("、")}章`);
+  let done = 0;
+  jobs.forEach((j) => j.then((x) => void (x && done++)));
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
+  const all = Promise.all(jobs).then(() => "all" as const);
+  const late = new Promise<"late">((res) => (timer = setTimeout(() => res("late"), waitMs)));
+  // 作者点了「停止」：不再等（正在跑的归档照常存好）
+  const stop = new Promise<"stop">((res) => {
+    if (!signal) return;
+    if (signal.aborted) return res("stop");
+    onAbort = () => res("stop");
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+  const how = await Promise.race([all, late, stop]);
+  clearTimeout(timer);
+  if (onAbort) signal?.removeEventListener("abort", onAbort);
+  if (how === "late") say(`第${nos.join("、")}章还没整理完，先用旧的归档和原文接着写（整理在后台继续）`);
   return done;
 }

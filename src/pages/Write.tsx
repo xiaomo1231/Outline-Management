@@ -99,7 +99,8 @@ type Panel =
   // len：续写的目标字数
   | { kind: "sel"; op: string; noSel: boolean; orig: string; text: string; done: boolean; err?: string; note: string; skip: string[]; len?: number; focus?: string }
   // target：这次草稿的目标字数
-  | { kind: "fill"; scene: string; text: string; done: boolean; err?: string; cont?: boolean; target?: number; focus?: string }
+  // wait：还没出字时在等什么；since：点下生成的时间，用来显示已经等了几秒
+  | { kind: "fill"; scene: string; text: string; done: boolean; err?: string; cont?: boolean; target?: number; focus?: string; wait?: string; since?: number }
   | { kind: "check"; loading: boolean; rule: ReturnType<typeof ruleCheck>; ai: T.OocIssue[]; cont: T.ContIssue[]; err?: string }
   | { kind: "hist"; list: repo.Version[]; sel: repo.VersionFull | null }
   | { kind: "find"; replace: boolean }
@@ -530,9 +531,9 @@ export default function Write() {
     const cont = !!existing.trim();
     const typed = Math.round(+fillWords);
     const target = typed >= 100 ? typed : T.fillTarget({ work }, cur, existing);
-    setPanel({ kind: "fill", scene: "", text: "", done: false, cont, target, focus: focusSummary(cur.ch) });
+    setPanel({ kind: "fill", scene: "", text: "", done: false, cont, target, focus: focusSummary(cur.ch), wait: "正在组装上下文……", since: Date.now() });
     try {
-      await T.fillChapter(ctx(), cur, (_i, t) => setPanel((p) => (p.kind === "fill" ? { ...p, scene: t } : p)), (d) => setPanel((p) => (p.kind === "fill" ? { ...p, text: p.text + d } : p)), abort.current.signal, existing, target);
+      await T.fillChapter(ctx(), cur, (_i, t) => setPanel((p) => (p.kind === "fill" ? { ...p, scene: t } : p)), (d) => setPanel((p) => (p.kind === "fill" ? { ...p, text: p.text + d } : p)), abort.current.signal, existing, target, (w) => setPanel((p) => (p.kind === "fill" ? { ...p, wait: w } : p)));
       setPanel((p) => (p.kind === "fill" ? { ...p, done: true } : p));
     } catch (e) {
       setPanel((p) => (p.kind === "fill" ? { ...p, done: true, err: errText(e) } : p));
@@ -1194,6 +1195,14 @@ function ChapterFocus({ cur }: { cur: ChRef }) {
 }
 
 function AiPanel({ panel, setPanel, insertInline, applySel, applyFill, addChange, stop, redoSel, limits, scanOpts, fix, checkLim }: { panel: Panel; setPanel: (p: Panel) => void; insertInline: (t: string) => void; applySel: (m: "replace" | "after") => void; applyFill: (m: "end" | "replace") => void; addChange: (i: T.OocIssue) => void; stop: () => void; redoSel: (note: string, skip: string[]) => void; limits: WriteLimit[]; scanOpts: ScanOpts; fix: (body: string, hits: LimitHit[]) => Promise<void>; checkLim: (text: string) => Promise<T.ContIssue[]> }) {
+  // 草稿还没出字时每秒刷新一次，显示已经等了多久
+  const waiting = panel.kind === "fill" && !panel.done && !panel.text;
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (!waiting) return;
+    const t = setInterval(() => tick((n) => n + 1), 1000);
+    return () => clearInterval(t);
+  }, [waiting]);
   if (panel.kind === "none" || panel.kind === "hist" || panel.kind === "find" || panel.kind === "keys" || panel.kind === "export") return null;
   const close = (
     <button className="x" type="button" aria-label="关闭" onClick={() => setPanel({ kind: "none" })}>
@@ -1283,7 +1292,7 @@ function AiPanel({ panel, setPanel, insertInline, applySel, applyFill, addChange
         </h3>
         <ModelTag kind="write" />
         <FocusUsed focus={panel.focus} />
-        <AiResult text={panel.text} done={panel.done && !panel.err} limits={limits} opts={scanOpts} empty={panel.done ? "" : "正在组装上下文……"} onFix={fix} onExcept={addExcept} />
+        <AiResult text={panel.text} done={panel.done && !panel.err} limits={limits} opts={scanOpts} empty={panel.done ? "" : `${panel.wait || "正在组装上下文……"}${panel.since ? `（已等 ${Math.round((Date.now() - panel.since) / 1000)} 秒）` : ""}`} onFix={fix} onExcept={addExcept} />
         <LeakWarn text={splitLimitNote(panel.text).body} done={panel.done && !panel.err} />
         <LenMeter text={panel.text} target={panel.target} done={panel.done} />
         {panel.err && <p className="lint bad">{panel.err}</p>}
