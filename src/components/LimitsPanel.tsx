@@ -179,7 +179,7 @@ function LimitRow({ l, open, toggle, set, del, names, vols, genWords, count, sav
         </button>
       </div>
       <div className="lim-meta">
-        {l.words.length ? `词表 ${l.words.length} 个，AI 写完自动检查` : "没有词表：靠提示词预防，「一致性检查」时由 AI 查"}
+        {l.preset === "english" ? "AI 写完自动检查正文里夹的英文单词（人名、设定里的英文和 AI、CEO 这类缩写不算）" : l.words.length ? `词表 ${l.words.length} 个，AI 写完自动检查` : "没有词表：靠提示词预防，「一致性检查」时由 AI 查"}
         {l.except.length > 0 && ` · 例外词 ${l.except.length} 个`}
         {wt && ` · ${wt}`}
       </div>

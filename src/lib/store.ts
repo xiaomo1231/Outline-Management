@@ -3,7 +3,7 @@ import { produce, type Draft } from "immer";
 import * as repo from "./repo";
 import type { Arc, CallEntry, ChangeSet, Character, DocKind, StoryEvent, StyleSetup, Volume, Work } from "./types";
 import { emptySetup } from "./style";
-import { ensureLimits } from "./limits";
+import { ensureLimits, seedLimits } from "./limits";
 import { uid } from "./util";
 import { tidyEvents, tidyVols } from "./ai/norm";
 import { migrateSecrets } from "./secrets";
@@ -137,6 +137,8 @@ export const useStore = create<State>((set, get) => ({
     for (const k of Object.keys(KIND) as DataKey[]) (data as any)[k] = await repo.loadDoc(id, KIND[k], (EMPTY as any)[k]);
     // 旧的禁用清单第一次打开时转成写作限制
     data.style = { ...emptySetup(), ...data.style, limits: ensureLimits(data.style?.limits, data.style?.bans) };
+    // 默认限制（不夹英文单词）每本书加一次，作者删了不再加
+    data.style = { ...data.style, ...seedLimits(data.style.limits!, data.style.seeded) };
     data.chars = tidyChars(data.chars);
     // 修复前 AI 可能把对象、数组写进了场景和事件：载入时规整，免得打开就白屏
     data.vols = tidyVols(data.vols);
