@@ -571,8 +571,16 @@ export function sceneJoin(prev: Scene, s: Scene): string {
  * target：这次要写多少字，不传就用 fillTarget 算的默认值。
  * 拆了场景时按各场景的预估字数按比例分；每次生成超了在句末停，不够自动补写。
  */
-export async function fillChapter(c: Ctx, r: ChRef, onScene: (i: number, title: string) => void, onDelta: (t: string) => void, signal?: AbortSignal, existing = "", target?: number): Promise<string[]> {
-  const ctx = await chapterContext(c, r, { full: true, onStep: (s) => onScene(0, s + "（整理完再写）"), signal, text: existing });
+export async function fillChapter(c: Ctx, r: ChRef, onScene: (i: number, title: string) => void, onDelta: (t: string) => void, signal?: AbortSignal, existing = "", target?: number, onWait?: (s: string) => void): Promise<string[]> {
+  // onWait：还没出字时在等什么（整理前文、等模型开始写），让作者看得出卡在哪一步
+  let late = "";
+  const step = (s: string) => {
+    if (s.includes("还没整理完")) late = "（前文整理没等完，这次先用旧的归档）";
+    if (onWait) onWait(s.includes("还没整理完") ? s : s + "（最多等 15 秒）……");
+    else onScene(0, s + "（整理完再写）");
+  };
+  const ctx = await chapterContext(c, r, { full: true, onStep: step, signal, text: existing });
+  const sent = () => onWait?.("已发出，等模型开始写……" + late);
   const at = atOf(c, r);
   const prefix = (await stablePrefix(c, "你是作者的代笔。按大纲写正文，直接输出正文段落，不加标题和说明。", "prose", at)) + "\n\n=== 文风 ===\n" + compileStyle(c.style) + "\n\n" + NATURAL;
   const out: string[] = [];
@@ -581,6 +589,7 @@ export async function fillChapter(c: Ctx, r: ChRef, onScene: (i: number, title: 
   // 本章已经有正文：从正文结尾接着写大纲里还没写到的部分，不从头再来
   if (existing.trim()) {
     onScene(0, "接着已有正文");
+    sent();
     const left = target || fillTarget(c, r, existing);
     const res = await writeToTarget(
       [
@@ -611,6 +620,7 @@ ${tailBlock(existing)}
   if (!r.ch.scenes.length) {
     if (!olText(r.ch)) return out;
     onScene(0, "整章");
+    sent();
     const n = target || fillTarget(c, r);
     const res = await writeToTarget(
       [
@@ -638,6 +648,7 @@ ${FLOW_RULE}
     if (signal?.aborted) break;
     const s = r.ch.scenes[i];
     onScene(i, s.t);
+    sent();
     const want = Math.max(100, Math.round(base[i] * scale));
     const res = await writeToTarget(
       [
