@@ -1,5 +1,5 @@
 // 各个 AI 功能的提示词和返回格式。界面拿到结果后用 aiEdit 写入，所以都能整组撤销。
-import { chat, chatJson, type Msg } from "./client";
+import { AiError, chat, chatJson, type Msg } from "./client";
 import { type Ctx, FLOW_RULE, NATURAL, NO_REPEAT, atOf, chapterContext, limitsReminder, outlineOf, priorStory, stablePrefix, tailBlock, writtenSoFar } from "./context";
 import { activeLimits, applySentenceFixes, badSentences, limitsBlock, type LimitHit } from "../limits";
 import { GROUPS, fieldLabel, SIMPLE } from "../charFields";
@@ -249,28 +249,140 @@ export interface SplitChapter {
   scenes: { t: string; goal: string; conf: string; who: string[]; plant?: string; pay?: string; day?: number | null; place?: string }[];
 }
 
-/** 把一卷（或一段剧情）的大纲拆成逐章大纲，每章再给 2–4 个场景 */
-export async function splitVolume(c: Ctx, v: number, n: number): Promise<SplitChapter[]> {
+/** 一次请求最多拆几章：再多输出容易被模型的长度上限截断，JSON 就解析不了 */
+export const SPLIT_BATCH = 20;
+/** 分段规划最多分几段，每段一句话，几十段一次就能返回 */
+export const SPLIT_SEGS = 50;
+/** 一卷最多拆几章 */
+export const SPLIT_MAX = 2000;
+
+const SPLIT_SHAPE = `返回 JSON：{"chapters":[{"t":"章名","ol":"本章大纲","hook":"章末钩子","scenes":[{"t":"","goal":"","conf":"","who":[""],"plant":"","pay":"","day":null,"place":""}]}]}`;
+const SPLIT_ASK = (n: number) =>
+  `${n} 章，按顺序给出每章的章名、本章大纲（2–4 句，写清这一章发生什么、推进了什么）、章末钩子，以及 2–4 个场景（标题、目标、冲突、出场人物，顺带埋或收的伏笔，能确定的话给故事里的第几天和地点）。`;
+const SPLIT_RULE = "节奏要有起伏：铺垫、推进、转折、高潮分布开，不要每章都是高潮。只用卷大纲和已有设定里的人物和事，不要编造重大新设定。";
+
+export interface SplitProgress {
+  /** 已经拆好的章数 */
+  done: number;
+  total: number;
+  /** 现在在做什么，给界面显示 */
+  step: string;
+  /** 到目前为止拆好的章，停下或出错时可以先用这些 */
+  list: SplitChapter[];
+}
+export interface SplitOpts {
+  signal?: AbortSignal;
+  onProgress?: (p: SplitProgress) => void;
+}
+
+/** 把 n 章分成若干段，每段再分成不超过 SPLIT_BATCH 章的批；返回每批的 [起, 止)（卷内序号，从 0 开始）和所属段 */
+export function splitPlan(n: number): { segs: [number, number][]; batches: { a: number; b: number; seg: number }[] } {
+  const S = Math.min(SPLIT_SEGS, Math.ceil(n / SPLIT_BATCH));
+  const segs: [number, number][] = [];
+  for (let j = 0; j < S; j++) segs.push([Math.floor((j * n) / S), Math.floor(((j + 1) * n) / S)]);
+  const batches: { a: number; b: number; seg: number }[] = [];
+  segs.forEach(([a, b], seg) => {
+    const k = Math.ceil((b - a) / SPLIT_BATCH);
+    for (let i = 0; i < k; i++) batches.push({ a: a + Math.floor((i * (b - a)) / k), b: a + Math.floor(((i + 1) * (b - a)) / k), seg });
+  });
+  return { segs, batches };
+}
+
+/**
+ * 把一卷（或一段剧情）的大纲拆成逐章大纲，每章再给 2–4 个场景。
+ * 不超过 SPLIT_BATCH 章时一次拆完；更多时先把卷大纲按顺序分成几段，再一批一批接着拆，
+ * 每批带上前面刚拆好的几章，这样上千章也不会被输出长度截断。
+ */
+export async function splitVolume(c: Ctx, v: number, n: number, o: SplitOpts = {}): Promise<SplitChapter[]> {
+  n = Math.max(1, Math.min(SPLIT_MAX, Math.floor(n) || 1));
   const vol = c.vols[v];
   const chs = allChapters(c.vols).filter((r) => r.v === v);
   const firstNo = chs[0]?.no ?? allChapters(c.vols).filter((r) => r.v < v).length + 1;
-  const prior = await priorStory(c, firstNo, { ensure: true });
-  const res = await chatJson<{ chapters: SplitChapter[] }>(
-    [
-      sys(await stablePrefix(c, "你是小说大纲助手。只给结构和情节走向，不写正文和对白。", "plan")),
-      user(`把下面这一卷的大纲拆成 ${n} 章，按顺序给出每章的章名、本章大纲（2–4 句，写清这一章发生什么、推进了什么）、章末钩子，以及 2–4 个场景（标题、目标、冲突、出场人物，顺带埋或收的伏笔，能确定的话给故事里的第几天和地点）。
-节奏要有起伏：铺垫、推进、转折、高潮分布开，不要每章都是高潮。只用卷大纲和已有设定里的人物和事，不要编造重大新设定。
-${prior.text ? "第一章要从下面「前文」最后的局面接着开始，不要跳过或重置前文留下的处境。\n\n" + prior.text + "\n" : ""}
-卷名：${vol?.title ?? ""}
-卷大纲：
-${vol?.outline ?? ""}
-${chs.some((r) => r.ch.title || r.ch.ol || r.ch.scenes.length) ? "\n这一卷已经有的章（作者写的，要保留它们的意思，接着补全）：\n" + chs.map((r) => outlineOf(c, r)).join("\n") : ""}
+  const report = (done: number, step: string, list: SplitChapter[]) => o.onProgress?.({ done, total: n, step, list });
+  const head = `卷名：${vol?.title ?? ""}\n卷大纲：\n${vol?.outline ?? ""}`;
+  // 作者在这一卷已经写了的章，只给落在这一批范围里的
+  const mine = (a: number, b: number, what = "这一批里") => {
+    const xs = chs.slice(a, b).filter((r) => r.ch.title || olText(r.ch) || r.ch.scenes.length);
+    return xs.length ? `\n${what}已经有的章（作者写的，要保留它们的意思，接着补全）：\n` + xs.map((r) => outlineOf(c, r)).join("\n") : "";
+  };
 
-返回 JSON：{"chapters":[{"t":"章名","ol":"本章大纲","hook":"章末钩子","scenes":[{"t":"","goal":"","conf":"","who":[""],"plant":"","pay":"","day":null,"place":""}]}]}${limitsReminder(c, "plan")}`),
+  report(0, "正在整理前文……", []);
+  const prior = await priorStory(c, firstNo, { ensure: true, signal: o.signal });
+  const priorBlock = prior.text ? "第一章要从下面「前文」最后的局面接着开始，不要跳过或重置前文留下的处境。\n\n" + prior.text + "\n" : "";
+  const sysMsg = sys(await stablePrefix(c, "你是小说大纲助手。只给结构和情节走向，不写正文和对白。", "plan"));
+
+  if (n <= SPLIT_BATCH) {
+    report(0, `正在把卷大纲拆成 ${n} 章……`, []);
+    const res = await chatJson<{ chapters: SplitChapter[] }>(
+      [
+        sysMsg,
+        user(`把下面这一卷的大纲拆成 ${SPLIT_ASK(n)}
+${SPLIT_RULE}
+${priorBlock}
+${head}
+${mine(0, chs.length, "这一卷")}
+
+${SPLIT_SHAPE}${limitsReminder(c, "plan")}`),
+      ],
+      { temperature: 0.9, signal: o.signal },
+    );
+    const list = normSplit(res, n);
+    report(list.length, "拆完了", list);
+    return list;
+  }
+
+  const { segs, batches } = splitPlan(n);
+  const range = (a: number, b: number) => `卷内第 ${a + 1}–${b} 章（全书第 ${firstNo + a}–${firstNo + b - 1} 章）`;
+
+  // 第一步：把卷大纲按顺序分成几段，定下每段大致发生什么，后面每批照着拆，全卷的走向才连得上
+  report(0, `正在规划 ${n} 章的整体走向（分成 ${segs.length} 段）……`, []);
+  const segRes = await chatJson<{ segs: unknown }>(
+    [
+      sysMsg,
+      user(`这一卷计划写 ${n} 章。把下面的卷大纲按顺序分成 ${segs.length} 段，每段对应下面列出的章节范围，用 2–3 句写清这一段发生什么、推进到哪里、段末停在什么局面。
+节奏要有起伏：整卷的转折和高潮按卷大纲分布在合适的段里，不要平均摊开，也不要都挤在最后。只用卷大纲和已有设定里的人物和事。
+${priorBlock}
+${head}
+
+各段的范围：
+${segs.map(([a, b], j) => `${j + 1}. ${range(a, b)}`).join("\n")}
+
+返回 JSON：{"segs":["第 1 段发生什么","第 2 段发生什么"]}，一共 ${segs.length} 条，按顺序。${limitsReminder(c, "plan")}`),
     ],
-    { temperature: 0.9 },
+    { temperature: 0.8, signal: o.signal },
   );
-  return normSplit(res, n);
+  const segText = arr(obj(segRes).segs).map((x) => (typeof x === "string" ? x : str(obj(x).text ?? obj(x).t ?? obj(x).ol))).filter(Boolean);
+  // 段数对不上时按比例对应，不让某一批没有段落提示
+  const segOf = (j: number) => (segText.length ? segText[Math.min(segText.length - 1, Math.floor((j * segText.length) / segs.length))] : "");
+
+  const out: SplitChapter[] = [];
+  for (const [i, bt] of batches.entries()) {
+    const k = bt.b - bt.a;
+    const [sa, sb] = segs[bt.seg];
+    const recent = out.slice(-3).map((x, j) => `第${firstNo + out.length - Math.min(3, out.length) + j}章「${x.t}」：${x.ol}${x.hook ? "（章末：" + x.hook + "）" : ""}`);
+    const nextSeg = bt.b === sb && bt.seg + 1 < segs.length ? `\n下一段（${range(...segs[bt.seg + 1])}）要写：${segOf(bt.seg + 1)}\n这一批最后一章要为下一段做好铺垫。` : "";
+    report(out.length, `正在拆第 ${i + 1}/${batches.length} 批：${range(bt.a, bt.b)}……`, out);
+    const ask = `这一卷一共 ${n} 章，前面的章已经拆好。现在只拆${range(bt.a, bt.b)}，一共 ${SPLIT_ASK(k)}
+${SPLIT_RULE}
+${i === 0 ? priorBlock : ""}
+${head}
+
+这一批属于第 ${bt.seg + 1}/${segs.length} 段（${range(sa, sb)}），这一段要写：${segOf(bt.seg) || "（按卷大纲的进度推进）"}${bt.a > sa ? `\n这一段前面的 ${bt.a - sa} 章已经拆好，接着往下写，到第 ${sb} 章时这一段要写完。` : ""}${nextSeg}
+${recent.length ? "\n紧挨着这一批前面的几章（已经拆好，第一章要接着它们往下走，不要重复它们的情节）：\n" + recent.join("\n") + "\n" : ""}${mine(bt.a, bt.b)}
+
+正好给 ${k} 章。${SPLIT_SHAPE}${limitsReminder(c, "plan")}`;
+    let got: SplitChapter[] = [];
+    // 少给了章就再要一次，还少就先收下，免得一直卡在这一批
+    for (let t = 0; t < 2 && got.length < k; t++) {
+      const res = await chatJson<{ chapters: SplitChapter[] }>([sysMsg, user(ask)], { temperature: 0.9, signal: o.signal });
+      const r = normSplit(res, k).slice(0, k);
+      if (r.length > got.length) got = r;
+    }
+    if (!got.length) throw new AiError(`${range(bt.a, bt.b)}没拆出来，AI 返回的是空的，请重试。`, "parse");
+    out.push(...got);
+    report(out.length, `已拆好 ${out.length}/${n} 章`, out);
+  }
+  return out;
 }
 
 /** 拆卷的结果：章名、大纲、场景字段一律成文字，人物成名字列表 */

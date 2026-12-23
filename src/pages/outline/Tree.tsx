@@ -850,7 +850,7 @@ function VolCard({ vi, setSel, say }: { vi: number; setSel: (s: Sel) => void; sa
       <div className="addrow" style={{ marginTop: 4, flexWrap: "wrap" }}>
         <label className="legend" style={{ display: "flex", alignItems: "center", gap: 6, margin: 0 }}>
           拆成
-          <input type="number" min={1} max={40} value={n} style={{ width: 64 }} aria-label="拆成几章" onChange={(e) => { const x = Math.max(1, Math.min(40, +e.target.value || 1)); setN(x); setV("plan", x); }} />
+          <input type="number" min={1} max={T.SPLIT_MAX} value={n} style={{ width: 72 }} aria-label="拆成几章" title={`一次最多 ${T.SPLIT_MAX} 章；超过 ${T.SPLIT_BATCH} 章会先规划整卷走向，再每 ${T.SPLIT_BATCH} 章左右一批接着拆`} onChange={(e) => { const x = Math.max(1, Math.min(T.SPLIT_MAX, Math.floor(+e.target.value) || 1)); setN(x); setV("plan", x); }} />
           章
         </label>
         <label className="legend" style={{ display: "flex", alignItems: "center", gap: 4, margin: 0 }}>
@@ -862,12 +862,20 @@ function VolCard({ vi, setSel, say }: { vi: number; setSel: (s: Sel) => void; sa
           disabled={!v.outline?.trim()}
           title={v.outline?.trim() ? "" : "先写卷大纲"}
           onClick={async () => {
-            say(<Empty>正在把卷大纲拆成 {n} 章……</Empty>);
+            const stop = new AbortController();
+            let got: T.SplitChapter[] = [];
+            const show = (p: T.SplitProgress) => {
+              got = p.list;
+              say(<SplitProgressView p={p} stop={() => stop.abort()} />);
+            };
+            show({ done: 0, total: n, step: `正在把卷大纲拆成 ${n} 章……`, list: [] });
             try {
-              const list = await T.splitVolume(ctx(), vi, n);
+              const list = await T.splitVolume(ctx(), vi, n, { signal: stop.signal, onProgress: show });
               say(<SplitPreview vi={vi} list={list} tl={tl} done={(node) => say(node)} />);
             } catch (e) {
-              say(<p className="lint bad">{errText(e)}</p>);
+              // 分批拆到一半停下或出错：已经拆好的章先给预览，可以先写进去
+              const why = stop.signal.aborted ? `已停止，拆好了 ${got.length}/${n} 章。` : `拆到第 ${got.length + 1} 章附近时出错：${errText(e)}`;
+              say(got.length ? <SplitPreview vi={vi} list={got} tl={tl} note={why + "下面是已经拆好的，可以先写进大纲；以后再点一次拆章，已写进的章会保留，AI 照着它们补后面的。"} done={(node) => say(node)} /> : <p className="lint bad">{stop.signal.aborted ? "已停止。" : errText(e)}</p>);
             }
           }}
         >
@@ -967,7 +975,27 @@ function VolCard({ vi, setSel, say }: { vi: number; setSel: (s: Sel) => void; sa
   );
 }
 
-function SplitPreview({ vi, list, tl, done }: { vi: number; list: T.SplitChapter[]; tl: boolean; done: (n: ReturnType<typeof Empty>) => void }) {
+function SplitProgressView({ p, stop }: { p: T.SplitProgress; stop: () => void }) {
+  const [asked, setAsked] = useState(false);
+  return (
+    <div>
+      <p style={{ margin: "0 0 6px" }}>{p.step}</p>
+      {p.total > T.SPLIT_BATCH && (
+        <>
+          <progress max={p.total} value={p.done} style={{ width: "100%" }} />
+          <p className="empty" style={{ margin: "4px 0 8px" }}>
+            {p.done}/{p.total} 章。章数多时要一批一批拆，可以随时停下，已经拆好的章不会丢。
+          </p>
+          <button className="btn" type="button" disabled={asked} onClick={() => (setAsked(true), stop())}>
+            {asked ? "正在停止…" : "停止，先用已拆好的"}
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
+function SplitPreview({ vi, list, tl, done, note }: { vi: number; list: T.SplitChapter[]; tl: boolean; done: (n: ReturnType<typeof Empty>) => void; note?: string }) {
   const vols = useStore((s) => s.vols);
   const [on, setOn] = useState<boolean[]>(() => list.map(() => true));
   // 用全书章号，和大纲树上的编号一致
@@ -980,6 +1008,18 @@ function SplitPreview({ vi, list, tl, done }: { vi: number; list: T.SplitChapter
       <p className="empty" style={{ margin: "0 0 8px" }}>
         勾选要用的章。已有的章只填空着的章名、大纲和钩子，已经有场景的章不加场景；多出来的在卷末新建。
       </p>
+      {note && <p className="lint" style={{ margin: "0 0 8px" }}>{note}</p>}
+      {list.length > 1 && (
+        <div className="addrow" style={{ marginTop: 0, marginBottom: 6 }}>
+          <button className="btn" type="button" onClick={() => setOn(list.map(() => true))}>
+            全选
+          </button>
+          <button className="btn" type="button" onClick={() => setOn(list.map(() => false))}>
+            全不选
+          </button>
+          <span className="muted">一共 {list.length} 章</span>
+        </div>
+      )}
       {list.map((x, i) => {
         const ex = chs[i]?.ch;
         return (
