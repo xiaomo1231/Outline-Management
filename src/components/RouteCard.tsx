@@ -17,7 +17,7 @@ export function routeSteps(go: RouteGo): RouteStep[] {
   return [
     { t: "写全书梗概", done: !!s.work?.intro?.trim(), go: go.intro },
     { t: "建卷，写卷大纲", done: s.vols.some((v) => v.outline?.trim()), go: go.vol },
-    { t: "拆成逐章大纲", done: chs.filter((c) => olText(c) || c.title.trim()).length >= 2, go: go.chs },
+    { t: "拆成逐章大纲", done: chs.filter((c) => olText(c)).length >= 2, go: go.chs },
     { t: "把一章拆成场景", done: chs.some((c) => c.scenes.length), go: go.scenes },
     { t: "同步到时间线", done: s.events.length > 0, go: go.sync },
     { t: "开始写正文", done: chs.some((c) => c.status !== "大纲"), go: go.write },
@@ -31,6 +31,8 @@ export function RouteCard({ go }: { go: RouteGo }) {
   useStore((s) => s.events);
   const [hide, setHide, ready] = useSetting<Record<string, number>>("routeCard", {});
   if (!ready || !work || hide[work.id]) return null;
+  // 已经写了好几章的书（比如导入的旧稿）不是新书，用「整理旧稿」卡，不显示新书路线
+  if (useStore.getState().vols.flatMap((v) => v.chapters).filter((c) => c.status !== "大纲").length >= 3) return null;
   const steps = routeSteps(go);
   const n = steps.filter((x) => x.done).length;
   if (n === steps.length) return null;

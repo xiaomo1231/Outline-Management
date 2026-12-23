@@ -1,6 +1,6 @@
 import { mentioned } from "../lib/mention";
 import { ModelTag } from "../components/AiModel";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Placeholder from "@tiptap/extension-placeholder";
@@ -9,7 +9,7 @@ import { ScanHighlight, scanKey, setLimitScan } from "../components/scanDeco";
 import { AiResult, BanModal, NoteConflicts, marked } from "../components/LimitBits";
 import { latinWords, scanLimits, splitLimitNote, type LimitHit, type ScanOpts } from "../lib/limits";
 import { namesOf } from "../lib/mention";
-import type { WriteLimit } from "../lib/types";
+import type { MemItem, WriteLimit } from "../lib/types";
 import { KeepCaret } from "../components/keepCaret";
 import { SelectionUi, keepSelKey } from "../components/selectionUi";
 import { AiRangeTrack, aiRangeNow, markAiRange } from "../components/aiRange";
@@ -19,6 +19,7 @@ import { persistChapter, readDraft, clearDraft, snapshot, shrinkToast, writeDraf
 import { changeOf, diffText } from "../lib/diff";
 import { loadInto, publishText, setDoc } from "../lib/editorText";
 import * as repo from "../lib/repo";
+import * as mem from "../lib/memory";
 import { allChapters, findChapter, newChapter, plants, type ChRef } from "../lib/outline";
 import { FocusField } from "../components/FocusField";
 import { focusSummary } from "../lib/focus";
@@ -136,6 +137,9 @@ export default function Write() {
   const [plain, setPlain] = useState("");
   const [ai, setAi] = useState<[number, number]>([0, 0]);
   const [panel, setPanel] = useState<Panel>({ kind: "none" });
+  // 切章时要知道右边是不是还有没用上的 AI 结果
+  const panelNow = useRef(panel);
+  panelNow.current = panel;
   /** 续写长度（短中长），记住上次选的 */
   const [contLen, setContLen] = useSetting<number>("contLen", DEFAULT_CONT_LEN);
   /** 「按大纲生成草稿」这次写多少字；空着用默认值，切章清空 */
@@ -269,6 +273,11 @@ export default function Write() {
     const prev = loadedFor.current;
     if (prev) {
       // 上一章还在生成的 AI（扩写、按大纲生成草稿等）停掉：结果不会再用，不要接着花钱
+      const pn = panelNow.current;
+      if ((pn.kind === "sel" || pn.kind === "fill") && (!pn.done || pn.text.trim())) {
+        const what = pn.kind === "fill" ? "草稿" : `「${pn.op}」的结果`;
+        toast(pn.done ? `离开了第${findChapter(useStore.getState().vols, prev)?.no ?? ""}章，没用上的${what}已收起` : `离开了第${findChapter(useStore.getState().vols, prev)?.no ?? ""}章，正在生成的${what}已停止，没有写进正文`);
+      }
       abort.current?.abort();
       const snap = snapOf(editor);
       const p = flushNow();
@@ -446,13 +455,42 @@ export default function Write() {
         tr.setMeta(AI_META, true);
         return true;
       })
-      .insertContent({ type: "text", text, marks: [{ type: "aitext" }] })
+      .command(({ tr, state }) => {
+        // 光标在段末或空段里：按 AI 分的段另起段落，不和当前这段粘成一段；在段落中间就原地插进去
+        const { $from, empty } = state.selection;
+        const paras = text.split(/\n+/).map((x) => x.trim()).filter(Boolean);
+        const mark = state.schema.marks.aitext;
+        const para = (t: string) => state.schema.nodes.paragraph.create(null, state.schema.text(t, mark ? [mark.create()] : []));
+        if (!empty || !paras.length || $from.depth < 1 || $from.parent.type.name !== "paragraph") {
+          tr.insertText(text.replace(/\n+/g, ""), state.selection.from, state.selection.to);
+          if (mark) tr.addMark(state.selection.from, state.selection.from + text.replace(/\n+/g, "").length, mark.create());
+          return true;
+        }
+        const atEnd = $from.parentOffset === $from.parent.content.size;
+        if (!atEnd && $from.parentOffset > 0) {
+          const t = paras.join("");
+          tr.insertText(t, $from.pos);
+          if (mark) tr.addMark($from.pos, $from.pos + t.length, mark.create());
+          return true;
+        }
+        const nodes = paras.map(para);
+        if (!$from.parent.content.size) {
+          // 空段：用 AI 的段落替换这个空段
+          tr.replaceWith($from.before(), $from.after(), nodes);
+        } else if ($from.parentOffset === 0) {
+          tr.insert($from.before(), nodes);
+        } else {
+          tr.insert($from.after(), nodes);
+        }
+        return true;
+      })
       .run();
     setPanel({ kind: "none" });
     toast("已插入。浅黄底是 AI 写的，你改过以后会变成虚线");
   }
 
-  async function selOp(op: string, note = "", range?: { from: number; to: number; noSel: boolean }, skip: string[] = [], len = contLen) {
+  /** hint：这次额外带给 AI 的要求（比如「改得更明显些」），不显示在作者的要求框里 */
+  async function selOp(op: string, note = "", range?: { from: number; to: number; noSel: boolean }, skip: string[] = [], len = contLen, hint = "") {
     if (!editor || !cur) return;
     let { from, to } = range ?? editor.state.selection;
     let noSel = range?.noSel ?? false;
@@ -473,7 +511,7 @@ export default function Write() {
     editor.view.dispatch(markAiRange(editor.state, from, to));
     setPanel({ kind: "sel", op, noSel, orig: sel, text: "", done: false, note, skip, len: op === "续写" ? len : undefined, focus: cur && T.FOCUS_OPS.has(op) ? focusSummary(cur.ch) : "" });
     try {
-      await T.selectionOp(ctx(skip), cur, op, sel, editor.state.doc.textBetween(0, from, "\n"), (d) => setPanel((p) => (p.kind === "sel" ? { ...p, text: p.text + d } : p)), abort.current.signal, note, after(to), len);
+      await T.selectionOp(ctx(skip), cur, op, sel, editor.state.doc.textBetween(0, from, "\n"), (d) => setPanel((p) => (p.kind === "sel" ? { ...p, text: p.text + d } : p)), abort.current.signal, [note.trim(), hint].filter(Boolean).join("；"), after(to), len);
       setPanel((p) => (p.kind === "sel" ? { ...p, done: true } : p));
     } catch (e) {
       setPanel((p) => (p.kind === "sel" ? { ...p, done: true, err: errText(e) } : p));
@@ -552,7 +590,8 @@ export default function Write() {
       tr.setMeta(AI_META, true);
       return true;
     });
-    if (mode === "replace") chain.setContent(content as any, true).run();
+    // 正文是空的：「接到末尾」也直接放进去，开头不留空段
+    if (mode === "replace" || !editor.getText().trim()) chain.setContent(content as any, true).run();
     else chain.insertContentAt(editor.state.doc.content.size, content).run();
     setPanel({ kind: "none" });
     // 已写字数变了，下次的默认字数跟着变，不沿用这次填的
@@ -719,7 +758,8 @@ export default function Write() {
             />
           )}
           <div className="toolbar" role="toolbar" aria-label="排版">
-            <label className="hide-focus">
+            <Pop label="排版" title="字体、字号、行距、纸色、首行缩进">
+            <label className="tb-row">
               字体
               <select value={prefs.font} onChange={(e) => set({ font: e.target.value })}>
                 {fontList.map(([v, l]) => (
@@ -730,7 +770,7 @@ export default function Write() {
               </select>
             </label>
             <button
-              className="btn hide-focus"
+              className="btn"
               type="button"
               onClick={async () => {
                 try {
@@ -746,15 +786,15 @@ export default function Write() {
             >
               导入字体
             </button>
-            <label className="hide-focus">
+            <label className="tb-row">
               字号
               <input type="range" min={14} max={26} value={prefs.size} onChange={(e) => set({ size: +e.target.value })} />
             </label>
-            <label className="hide-focus">
+            <label className="tb-row">
               行距
               <input type="range" min={1.4} max={2.4} step={0.1} value={prefs.lineHeight} onChange={(e) => set({ lineHeight: +e.target.value })} />
             </label>
-            <label className="hide-focus">
+            <label className="tb-row">
               纸色
               <select value={prefs.paper} onChange={(e) => set({ paper: e.target.value as EditorPrefs["paper"] })}>
                 <option value="plain">白纸</option>
@@ -762,10 +802,11 @@ export default function Write() {
                 <option value="night">夜间</option>
               </select>
             </label>
-            <label className="hide-focus">
+            <label className="tb-row">
               <input type="checkbox" checked={prefs.indent} onChange={(e) => set({ indent: e.target.checked })} />
               首行缩进
             </label>
+            </Pop>
             <span className="sep hide-focus" />
             <button className="btn" type="button" aria-pressed={focus} onClick={() => setFocus(!focus)}>
               {focus ? "退出专注" : "专注模式"}
@@ -807,21 +848,23 @@ export default function Write() {
             <button className="btn hide-focus" type="button" onClick={openHistory} title="本章的历史版本">
               历史
             </button>
-            <button className="btn hide-focus" type="button" onClick={() => saveVersion("手动存档")} title="Ctrl+S：立刻保存，并在历史里留一版">
-              存一版
-            </button>
             <button className="btn hide-focus" type="button" onClick={copyPublish} title="首行两个全角空格、段间空行，去掉 AI 标记">
               复制发文格式
-            </button>
-            <button className="btn hide-focus" type="button" onClick={() => setPanel({ kind: "export" })} title="导出 Word / TXT">
-              导出
             </button>
             <button className="btn hide-focus" type="button" onClick={() => setPanel({ kind: "find", replace: false })} title="Ctrl+F 查找，Ctrl+H 替换">
               查找
             </button>
-            <button className="btn hide-focus" type="button" onClick={() => setPanel({ kind: "keys" })} title="Ctrl+/">
+            <Pop label="更多" title="存一版、导出、快捷键" cls="hide-focus">
+            <button className="btn" type="button" onClick={() => saveVersion("手动存档")} title="Ctrl+S：立刻保存，并在历史里留一版">
+              存一版
+            </button>
+            <button className="btn" type="button" onClick={() => setPanel({ kind: "export" })} title="导出 Word / TXT">
+              导出
+            </button>
+            <button className="btn" type="button" onClick={() => setPanel({ kind: "keys" })} title="Ctrl+/">
               快捷键
             </button>
+                      </Pop>
           </div>
 
           <article className={"sheet" + (prefs.paper === "warm" ? " paper-warm" : prefs.paper === "night" ? " paper-night" : "")}>
@@ -984,12 +1027,12 @@ export default function Write() {
               </button>
             </div>
           ) : (
-            <AiPanel panel={panel} setPanel={setPanel} insertInline={insertInline} applySel={applySel} applyFill={applyFill} addChange={addChange} stop={() => abort.current?.abort()} redoSel={(note, skip) => {
+            <AiPanel panel={panel} setPanel={setPanel} insertInline={insertInline} applySel={applySel} applyFill={applyFill} addChange={addChange} stop={() => abort.current?.abort()} redoSel={(note, skip, hint) => {
               if (panel.kind !== "sel" || !editor) return;
               // 按原文现在的位置重新生成；原文已被改动就让作者重新选
               const r = aiRangeNow(editor.state);
               if (!r) return void toast("原来选中的文字已经改动了，请重新选中再生成");
-              selOp(panel.op, note, { ...r, noSel: panel.noSel }, skip, panel.len ?? contLen);
+              selOp(panel.op, note, { ...r, noSel: panel.noSel }, skip, panel.len ?? contLen, hint);
             }} limits={limits} scanOpts={scanOpts} fix={fixPanel} checkLim={async (text) => (cur ? T.checkLimits(ctx(), cur, splitLimitNote(text).body) : [])} />
           )}
 
@@ -1008,7 +1051,7 @@ export default function Write() {
                 在大纲中编辑
               </button>
             </h3>
-            {olText(cur.ch) && <OlView ch={cur.ch} />}
+            <QuickOl key={"ol-" + cur.ch.id} cur={cur} />
             <ChapterFocus key={cur.ch.id} cur={cur} />
             {cur.ch.scenes.length ? (
               <ol className="scene-list">
@@ -1040,10 +1083,10 @@ export default function Write() {
                 onChange={(e) => setFillWords(e.target.value)}
               />
               字
-              <small>{chWords ? `本章已写 ${chWords} 字，接着写` : cur.ch.scenes.length ? "按场景预估字数分配" : "默认是「风格与限制」里的每章字数"}</small>
+              <small>{chWords ? `每章约 ${(work.chapWords || 3000).toLocaleString()} 字，本章已写 ${chWords.toLocaleString()} 字，默认写剩下的（至少 500 字）` : cur.ch.scenes.length ? "按场景预估字数分配" : `默认是每章字数 ${(work.chapWords || 3000).toLocaleString()}，在「风格与限制」里改`}</small>
             </label>
             <div className="addrow">
-              <button className="btn primary" type="button" onClick={fill} disabled={!cur.ch.scenes.length && !olText(cur.ch)}>
+              <button className="btn primary" type="button" onClick={fill} disabled={!cur.ch.scenes.length && !olText(cur.ch)} title={!cur.ch.scenes.length && !olText(cur.ch) ? "先在上面写一句本章大纲" : ""}>
                 按大纲生成草稿
               </button>
               <button className="btn" type="button" onClick={check} title="人物、设定、时间线、前文、伏笔、禁用清单">
@@ -1051,6 +1094,8 @@ export default function Write() {
               </button>
             </div>
           </div>
+
+          <Inspirations workId={work.id} />
 
           <div className="panel">
             <h3>出场人物</h3>
@@ -1171,6 +1216,106 @@ function FocusUsed({ focus }: { focus?: string }) {
   );
 }
 
+/** 写作页右侧「灵感」：从助手存下的灵感集中放在这里，随时找回 */
+function Inspirations({ workId }: { workId: string }) {
+  const [list, setList] = useState<MemItem[]>([]);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    const load = () => void mem.inspirations(workId).then(setList).catch(() => {});
+    load();
+    window.addEventListener("moshu:inspire", load);
+    return () => window.removeEventListener("moshu:inspire", load);
+  }, [workId]);
+  return (
+    <div className="panel">
+      <h3 className="h3-act">
+        <span>灵感 {list.length > 0 && <small className="muted">{list.length} 条</small>}</span>
+        {list.length > 0 && (
+          <button className="btn sm" type="button" onClick={() => setOpen(!open)}>
+            {open ? "收起" : "展开"}
+          </button>
+        )}
+      </h3>
+      {!list.length ? (
+        <Empty>在 AI 助手的回答下点「存为灵感」，就会存到这里。写作时 AI 也会参考。</Empty>
+      ) : (
+        <ul className="insp">
+          {(open ? list : list.slice(0, 2)).map((x) => (
+            <li key={x.id}>
+              <p>{x.text}</p>
+              <small className="muted">
+                {x.ch ? `第${x.ch}章时存的` : ""}
+                <button type="button" className="linkish" onClick={() => navigator.clipboard?.writeText(x.text).then(() => toast("已复制"))}>
+                  复制
+                </button>
+                <button
+                  type="button"
+                  className="linkish"
+                  onClick={async () => {
+                    await mem.deleteItem(x.id);
+                    setList(list.filter((y) => y.id !== x.id));
+                    toast("已删掉这条灵感");
+                  }}
+                >
+                  删除
+                </button>
+              </small>
+            </li>
+          ))}
+          {!open && list.length > 2 && <li className="muted">还有 {list.length - 2} 条，点「展开」</li>}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** 工具栏里的下拉小面板：点按钮打开，点外面或按 Esc 收起 */
+function Pop({ label, title, cls = "hide-focus", children }: { label: string; title?: string; cls?: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const down = (e: MouseEvent) => box.current && !box.current.contains(e.target as Node) && setOpen(false);
+    const key = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    document.addEventListener("mousedown", down);
+    document.addEventListener("keydown", key);
+    return () => {
+      document.removeEventListener("mousedown", down);
+      document.removeEventListener("keydown", key);
+    };
+  }, [open]);
+  return (
+    <span className={"tb-pop " + cls} ref={box}>
+      <button className="btn" type="button" aria-expanded={open} title={title} onClick={() => setOpen(!open)}>
+        {label} ▾
+      </button>
+      {open && (
+        <div className="tb-menu" onClick={(e) => (e.target as HTMLElement).closest("button") && label !== "排版" && setOpen(false)}>
+          {children}
+        </div>
+      )}
+    </span>
+  );
+}
+
+/** 本章还没有大纲时，在写作页右侧直接写一句，不用跳去大纲页 */
+function QuickOl({ cur }: { cur: ChRef }) {
+  const edit = useStore((s) => s.edit);
+  // 打开这一章时大纲是空的，就一直给输入框，打字时不会突然变成只读的大纲
+  const [typing] = useState(() => !olText(cur.ch) && !cur.ch.olSeg);
+  if (!typing) return olText(cur.ch) ? <OlView ch={cur.ch} /> : null;
+  return (
+    <textarea
+      className="quick-ol"
+      rows={3}
+      value={cur.ch.ol ?? ""}
+      placeholder="这一章发生什么？写一两句，就能「按大纲生成草稿」，AI 续写也会照着它"
+      aria-label="本章大纲"
+      onChange={(e) => edit("vols", (d) => void (d[cur.v].chapters[cur.c].ol = e.target.value))}
+    />
+  );
+}
+
 function ChapterFocus({ cur }: { cur: ChRef }) {
   const edit = useStore((s) => s.edit);
   const [open, setOpen] = useState(false);
@@ -1196,7 +1341,7 @@ function ChapterFocus({ cur }: { cur: ChRef }) {
   );
 }
 
-function AiPanel({ panel, setPanel, insertInline, applySel, applyFill, addChange, stop, redoSel, limits, scanOpts, fix, checkLim }: { panel: Panel; setPanel: (p: Panel) => void; insertInline: (t: string) => void; applySel: (m: "replace" | "after") => void; applyFill: (m: "end" | "replace") => void; addChange: (i: T.OocIssue) => void; stop: () => void; redoSel: (note: string, skip: string[]) => void; limits: WriteLimit[]; scanOpts: ScanOpts; fix: (body: string, hits: LimitHit[]) => Promise<void>; checkLim: (text: string) => Promise<T.ContIssue[]> }) {
+function AiPanel({ panel, setPanel, insertInline, applySel, applyFill, addChange, stop, redoSel, limits, scanOpts, fix, checkLim }: { panel: Panel; setPanel: (p: Panel) => void; insertInline: (t: string) => void; applySel: (m: "replace" | "after") => void; applyFill: (m: "end" | "replace") => void; addChange: (i: T.OocIssue) => void; stop: () => void; redoSel: (note: string, skip: string[], hint?: string) => void; limits: WriteLimit[]; scanOpts: ScanOpts; fix: (body: string, hits: LimitHit[]) => Promise<void>; checkLim: (text: string) => Promise<T.ContIssue[]> }) {
   // 草稿还没出字时每秒刷新一次，显示已经等了多久
   const waiting = panel.kind === "fill" && !panel.done && !panel.text;
   const [, tick] = useState(0);
@@ -1256,7 +1401,7 @@ function AiPanel({ panel, setPanel, insertInline, applySel, applyFill, addChange
         {ch && ch.same && (
           <div className="sel-same">
             <p>{panel.op === "润色" ? "这段已经很通顺，AI 没找到需要润色的地方，结果和原文一字不差。" : `AI 这次${panel.op}的结果和原文一字不差。`}</p>
-            <button className="btn primary" type="button" onClick={() => redoSel([panel.note.trim(), STRONGER[panel.op] ?? `上一次的结果和原文一字不差，这次请真正按要求${panel.op}`].filter(Boolean).join("；"), panel.skip)}>
+            <button className="btn primary" type="button" onClick={() => redoSel(panel.note, panel.skip, STRONGER[panel.op] ?? `上一次的结果和原文一字不差，这次请真正按要求${panel.op}`)}>
               改得更明显些
             </button>
           </div>
@@ -1271,14 +1416,30 @@ function AiPanel({ panel, setPanel, insertInline, applySel, applyFill, addChange
           )}
           {panel.done && body.trim() && !ch?.same && (
             <>
-              {!panel.noSel && (
-                <button className="btn primary" type="button" onClick={() => applySel("replace")}>
-                  替换选中
-                </button>
+              {/* 续写是接着往下写，主按钮是「插在后面」；替换会删掉原文，放在次要位置并写明 */}
+              {panel.op === "续写" ? (
+                <>
+                  <button className="btn primary" type="button" onClick={() => applySel("after")}>
+                    插在后面
+                  </button>
+                  {!panel.noSel && (
+                    <button className="btn" type="button" title="会删掉选中的原文，换成续写的内容" onClick={() => applySel("replace")}>
+                      替换选中（删掉原文）
+                    </button>
+                  )}
+                </>
+              ) : (
+                <>
+                  {!panel.noSel && (
+                    <button className="btn primary" type="button" onClick={() => applySel("replace")}>
+                      替换选中
+                    </button>
+                  )}
+                  <button className={panel.noSel ? "btn primary" : "btn"} type="button" onClick={() => applySel("after")}>
+                    插在后面
+                  </button>
+                </>
               )}
-              <button className={panel.noSel ? "btn primary" : "btn"} type="button" onClick={() => applySel("after")}>
-                插在后面
-              </button>
             </>
           )}
         </div>

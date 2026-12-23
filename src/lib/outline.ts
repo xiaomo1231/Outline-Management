@@ -82,17 +82,37 @@ function splitWho(w: string, names: string[]): string[] {
 export function guessDay(vols: Volume[], r: ChRef): number {
   return dayGuess(vols, r).day;
 }
-export function dayGuess(vols: Volume[], r: ChRef): { day: number; sure: boolean } {
+/** 推断一章的故事时间：本章场景有天数就用；否则取前面最近一章（场景或时间线事件）的最大天数，往后一章加一天 */
+export function dayGuess(vols: Volume[], r: ChRef, events: StoryEvent[] = []): { day: number; sure: boolean } {
   const own = r.ch.scenes.map((s) => s.day).filter((d): d is number => d != null);
   if (own.length) return { day: Math.max(...own), sure: true };
   let at: { no: number; day: number } | null = null;
   for (const x of allChapters(vols)) {
     if (x.no >= r.no) break;
-    const ds = x.ch.scenes.map((s) => s.day).filter((d): d is number => d != null);
+    const ds = [...x.ch.scenes.map((s) => s.day), ...events.filter((e) => e.ch === x.ch.id).map((e) => e.day)].filter((d): d is number => d != null);
     if (ds.length) at = { no: x.no, day: Math.max(...ds) };
   }
   return at ? { day: at.day + (r.no - at.no), sure: false } : { day: r.no, sure: false };
 }
+
+/** 标题像不像同一件事：去掉标点后一方包含另一方，或有 4 个字以上连着相同 */
+function sameTitle(a: string, b: string): boolean {
+  const n = (x: string) => x.replace(/[\s「」《》“”"'：:，,。.！!？?、]/g, "");
+  const x = n(a);
+  const y = n(b);
+  if (x.length < 2 || y.length < 2) return false;
+  if (x.includes(y) || y.includes(x)) return true;
+  for (let i = 0; i + 4 <= x.length; i++) if (y.includes(x.slice(i, i + 4))) return true;
+  return false;
+}
+
+/** 同一章、同一天、人物有交集或标题相近：多半是同一件事 */
+export function likelySame(a: { ch?: string | null; day?: number | null; who: string[]; t: string }, b: { ch?: string | null; day?: number | null; who: string[]; t: string }): boolean {
+  if (!a.ch || a.ch !== b.ch) return false;
+  if (a.day != null && b.day != null && a.day !== b.day) return false;
+  return sameTitle(a.t, b.t) || (a.who.length > 0 && a.who.some((w) => b.who.includes(w)) && a.day != null && a.day === b.day);
+}
+const whoOf = (w: string) => (w || "").split(/[、,，\s]+/).filter(Boolean);
 
 /** 没有场景的章，用章名和本章大纲在时间线上记一条事件 */
 export function chapterToEvent(vols: Volume[], events: StoryEvent[], r: ChRef, day?: number): StoryEvent {
@@ -237,24 +257,37 @@ export function buildSync(d: SyncData): { items: SyncItem[]; notes: SyncNote[] }
     const id = e.id;
     const pre = e.day <= 0;
     const hid = e.ty === "hidden";
-    items.push({ key: "A" + id, sec: "A", on: !pre && !hid, lab: `「${e.t}」→ ${chapterFull(t.r)}，新建场景`, why: hid ? "这是暗线/幕后事件，读者看不到，一般不写成场景，默认不勾" : pre ? "这是开篇之前的前史，一般不单独写成场景，默认不勾" : t.why, run: (x, names) => { const ev = x.events.find((y) => y.id === id); if (ev && !ev.sc) eventToOutline(x.vols, ev, names); } });
+    // 目标章里已经有像是同一件事的场景：默认关联，不再新建一个重复的场景
+    const twin = t.r.ch.scenes.find((s) => !s.ev && likelySame({ ch: t.r.ch.id, day: s.day, who: s.who, t: s.t }, { ch: e.ch ?? t.r.ch.id, day: e.day, who: whoOf(e.who), t: e.t }));
+    if (twin) {
+      const sid = twin.id;
+      items.push({ key: "AL" + id, sec: "A", on: true, lab: `「${e.t}」和${chapterFull(t.r)}的场景「${twin.t}」像是同一件事 → 关联起来，不新建`, why: "同一章、同一天，人物或标题相近", run: (x) => { const ev = x.events.find((y) => y.id === id); const f = findScene(x.vols, sid); if (ev && f && !ev.sc && !f.s.ev) link(f.s, ev); } });
+    }
+    items.push({ key: "A" + id, sec: "A", on: !pre && !hid && !twin, lab: `「${e.t}」→ ${chapterFull(t.r)}，新建场景`, why: twin ? `可能和场景「${twin.t}」重复，默认不勾` : hid ? "这是暗线/幕后事件，读者看不到，一般不写成场景，默认不勾" : pre ? "这是开篇之前的前史，一般不单独写成场景，默认不勾" : t.why, run: (x, names) => { const ev = x.events.find((y) => y.id === id); if (ev && !ev.sc) eventToOutline(x.vols, ev, names); } });
   }
   for (const r of all)
     for (const s of r.ch.scenes) {
       if (s.ev) continue;
       const sid = s.id;
-      const g = dayGuess(d.vols, r);
+      const g = dayGuess(d.vols, r, d.events);
       const day = s.day ?? g.day;
+      // 时间线上同一章已经有像是同一件事的事件：默认关联，不再新建
+      const twin = d.events.find((e) => !e.sc && likelySame({ ch: r.ch.id, day, who: s.who, t: s.t }, { ch: e.ch, day: e.day, who: whoOf(e.who), t: e.t }));
+      if (twin) {
+        const eid = twin.id;
+        items.push({ key: "BL" + sid, sec: "B", on: true, lab: `「${s.t}」和时间线上的「${twin.t}」（${dayLabel(twin.day)}）像是同一件事 → 关联起来，不新建`, why: "同一章、同一天，人物或标题相近", run: (x) => { const f = findScene(x.vols, sid); const ev = x.events.find((y) => y.id === eid); if (f && ev && !f.s.ev && !ev.sc) link(f.s, ev); } });
+      }
       // 预览里显示的天数就是执行时用的天数
-      items.push({ key: "B" + sid, sec: "B", on: s.day != null || g.sure, lab: `「${s.t}」→ ${dayLabel(day)}，新建事件`, why: s.day != null ? "故事时间取自场景" : g.sure ? "场景没填故事时间，取本章其他场景的" : "没填故事时间，暂按章节顺序推断（一章算一天），确认后再勾", run: (x) => { const f = findScene(x.vols, sid); if (f && !f.s.ev) sceneToEvent(x.vols, x.events, f.s, f.r, day); } });
+      items.push({ key: "B" + sid, sec: "B", on: !twin && (s.day != null || g.sure), lab: `「${s.t}」→ ${dayLabel(day)}，新建事件`, why: twin ? `可能和「${twin.t}」重复，默认不勾` : s.day != null ? "故事时间取自场景" : g.sure ? "场景没填故事时间，取本章其他场景的" : "没填故事时间，暂按章节顺序推断（一章算一天），确认后再勾", run: (x) => { const f = findScene(x.vols, sid); if (f && !f.s.ev) sceneToEvent(x.vols, x.events, f.s, f.r, day); } });
     }
   // 还没有场景、但写了章名或本章大纲的章，整章记一条事件
   for (const r of all) {
     if (r.ch.scenes.length || !(r.ch.title.trim() || olText(r.ch))) continue;
     if (d.events.some((e) => e.ch === r.ch.id)) continue;
     const cid = r.ch.id;
-    const g = dayGuess(d.vols, r);
-    items.push({ key: "BC" + cid, sec: "B", on: true, lab: `第${r.no}章「${r.ch.title || "（未命名）"}」整章 → ${dayLabel(g.day)}，新建事件`, why: "这一章还没有场景，用章名和本章大纲记一条；天数按章节顺序推断，进时间线后可以改", run: (x) => { const f = allChapters(x.vols).find((y) => y.ch.id === cid); if (f && !x.events.some((e) => e.ch === cid)) chapterToEvent(x.vols, x.events, f, g.day); } });
+    const g = dayGuess(d.vols, r, d.events);
+    // 天数是推断的，照说明默认不勾，确认后再勾
+    items.push({ key: "BC" + cid, sec: "B", on: g.sure, lab: `第${r.no}章「${r.ch.title || "（未命名）"}」整章 → ${dayLabel(g.day)}，新建事件`, why: "这一章还没有场景，用章名和本章大纲记一条；天数按章节顺序推断，进时间线后可以改", run: (x) => { const f = allChapters(x.vols).find((y) => y.ch.id === cid); if (f && !x.events.some((e) => e.ch === cid)) chapterToEvent(x.vols, x.events, f, g.day); } });
   }
   if (!d.plan.length) return { items, notes };
 
@@ -275,7 +308,7 @@ export function buildSync(d: SyncData): { items: SyncItem[]; notes: SyncNote[] }
   const tag = (ids: string[]) => (x: SyncData) => {
     for (const r of allChapters(x.vols)) if (ids.includes(r.ch.id)) { const w = where(x.plan, r.no); if (w) x.vols[r.v].chapters[r.c].pl = w; }
   };
-  if (untag.length) items.push({ key: "C1", sec: "C", on: false, lab: `给 ${untag.length} 个还没归属的章标上事件段和阶段`, why: all.filter((r) => untag.includes(r.ch.id)).map((r) => `第${r.no}章 ${phaseName(d.plan, where(d.plan, r.no))}`).join("；"), run: tag(untag) });
+  if (untag.length) items.push({ key: "C1", sec: "C", on: true, lab: `给 ${untag.length} 个还没归属的章标上事件段和阶段`, why: all.filter((r) => untag.includes(r.ch.id)).map((r) => `第${r.no}章 ${phaseName(d.plan, where(d.plan, r.no))}`).join("；"), run: tag(untag) });
   if (mism.length) items.push({ key: "C2", sec: "C", on: false, lab: `按规划改回 ${mism.length} 个章的归属，会覆盖你在大纲里改过的`, why: mismWhy.join("；"), run: tag(mism) });
   const N = bookLen(d.plan);
   if (N > maxN)
@@ -352,7 +385,8 @@ export interface SplitChapterIn {
  * 把 AI 拆好的逐章大纲放进第 v 卷：按顺序先填这一卷已有的章（只填空着的章名、大纲、钩子；
  * 已经有场景的章不加场景），不够再在卷末新建章。新场景自动加进时间线。
  */
-export function applyVolumeSplit(vols: Volume[], events: StoryEvent[], v: number, list: (SplitChapterIn | null)[], toTimeline = true, chars: Pick<Character, "name" | "f">[] = []): { filled: number; added: number; scenes: number } {
+/** start：list 第一条对应卷内第几章（追加时是本卷现有章数，全部新建） */
+export function applyVolumeSplit(vols: Volume[], events: StoryEvent[], v: number, list: (SplitChapterIn | null)[], toTimeline = true, chars: Pick<Character, "name" | "f">[] = [], start = 0): { filled: number; added: number; scenes: number } {
   const vol = vols[v];
   let filled = 0;
   let added = 0;
@@ -363,7 +397,7 @@ export function applyVolumeSplit(vols: Volume[], events: StoryEvent[], v: number
   list.forEach((x, i) => {
     // 没勾选的跳过
     if (!x) return;
-    let ch = i < base ? vol.chapters[i] : undefined;
+    let ch = i + start < base ? vol.chapters[i + start] : undefined;
     if (ch) {
       let touched = false;
       if (!ch.title.trim() && x.t) (ch.title = x.t), (touched = true);

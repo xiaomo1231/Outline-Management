@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useStore, toast } from "../../lib/store";
 import { buildSync, RUN_ORDER, SEC, type SyncItem, type SyncSec } from "../../lib/outline";
 import { Empty } from "../../components/ui";
@@ -9,6 +9,8 @@ import { Plan, PlanActions } from "./Plan";
 import { names } from "./ctx";
 import { Guide } from "../../components/Guide";
 import { RouteCard } from "../../components/RouteCard";
+import { OldDrafts } from "./OldDrafts";
+import { PlanExport } from "../DataPanels";
 
 export type Say = (node: ReactNode) => void;
 type Tab = "chars" | "tree" | "events" | "plan";
@@ -72,7 +74,12 @@ export default function Outline() {
     const has = cur && vols.some((v) => v.chapters.some((c) => c.id === cur));
     return { ch: has ? cur : vols[0]?.chapters[0]?.id ?? null, s: -1 };
   });
+  // 大纲页选中的章就是「当前章」：助手、写作页都跟着它
+  useEffect(() => {
+    if (sel.ch && useStore.getState().chapterId !== sel.ch) useStore.setState({ chapterId: sel.ch });
+  }, [sel.ch]);
   const [esel, setEsel] = useState<string | null>(null);
+  const [old, setOld] = useState(false);
   const [ai, setAi] = useState<{ tab: Tab; node: ReactNode } | null>(null);
   const say: Say = (node) => setAi({ tab, node });
   const shown = ai && ai.tab === tab ? ai.node : <Empty>{HINT[tab]}</Empty>;
@@ -99,7 +106,16 @@ export default function Outline() {
         {tab === "tree" && <TreeActions mode={omode} setMode={setOmode} say={say} onSync={() => openSync("tree")} sel={sel} setSel={setSel} />}
         {tab === "events" && <EventActions mode={emode} setMode={setEmode} say={say} onSync={() => openSync("events")} />}
         {tab === "plan" && <PlanActions say={say} onSync={() => openSync("plan")} />}
+        <button className="btn" type="button" title="把大纲、时间线、人物表导出成 Markdown 或 CSV 表格" onClick={() => say(<><p style={{ margin: "0 0 6px" }}>导出成文件，CSV 可以用 Excel 或 WPS 打开：</p><PlanExport /></>)}>
+          导出
+        </button>
+        {(tab === "tree" || tab === "events") && !old && (
+          <button className="btn" type="button" title="把已写的旧章一起归档、补本章大纲、整理人物、提取时间线事件" onClick={() => setOld(true)}>
+            整理旧稿
+          </button>
+        )}
       </div>
+      <OldDrafts key={old ? "open" : "auto"} force={old} onClose={() => setOld(false)} />
       <RouteCard
         go={{
           intro: () => {
@@ -243,7 +259,7 @@ function SyncPanel({ focus, done }: { focus: Tab; done: (n: ReactNode) => void }
           </div>
         );
       })}
-      <button className="btn primary" type="button" id="sy-go" disabled={!items.length} onClick={run}>
+      <button className="btn primary" type="button" id="sy-go" disabled={!items.some((i) => on[i.key])} title={items.some((i) => on[i.key]) ? "" : "先勾选要执行的项"} onClick={run}>
         执行勾选的改动
       </button>
     </div>

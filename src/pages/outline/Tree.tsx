@@ -9,7 +9,7 @@ import { useSetting } from "../../lib/hooks";
 import { AsyncButton, Empty, Field, Issue } from "../../components/ui";
 import type { Say } from "./Outline";
 import type { Scene } from "../../lib/types";
-import { addMentioned, mentioned, SCENE_TEXT, sceneText } from "../../lib/mention";
+import { addMentioned, mentioned, sceneText, WHO_TEXT, whoText } from "../../lib/mention";
 import { ctx, names } from "./ctx";
 import { trashChapter, trashChapters, trashScene } from "../../lib/trash";
 import * as repo from "../../lib/repo";
@@ -524,6 +524,8 @@ function Det({ mode, sel, setSel, say, goEvent }: { mode: "simple" | "detail"; s
   const s = sel.s >= 0 ? r.ch.scenes[sel.s] : undefined;
   const D = mode === "detail";
   const nm = chars.map((c) => c.name).filter(Boolean);
+  // 只在信息揭示、伏笔、备注里出现的人：标成「被提到」，不自动勾
+  const hinted = s ? mentioned(chars, sceneText(s)).filter((n) => !mentioned(chars, whoText(s)).includes(n)) : [];
   const setCh = (k: string, v: any) => edit("vols", (d) => void ((d[r.v].chapters[r.c] as any)[k] = v));
   const setOlAll = (ol: string, seg: boolean) =>
     edit("vols", (d) => {
@@ -541,10 +543,10 @@ function Det({ mode, sel, setSel, say, goEvent }: { mode: "simple" | "detail"; s
         if (e) v = e.day;
       }
       // 改场景大纲时，按文字里新提到的人名（含别名）自动勾上出场人物
-      if ((SCENE_TEXT as readonly string[]).includes(k as string)) {
-        const before = sceneText(sc);
+      if ((WHO_TEXT as readonly string[]).includes(k as string)) {
+        const before = whoText(sc);
         sc[k] = v;
-        const who = addMentioned(sc.who, chars, before, sceneText(sc));
+        const who = addMentioned(sc.who, chars, before, whoText(sc));
         if (who !== sc.who) {
           sc.who = who;
           if (sc.ev) {
@@ -644,9 +646,10 @@ function Det({ mode, sel, setSel, say, goEvent }: { mode: "simple" | "detail"; s
           <Field label="出场人物">
             <div className="who">
               {[...new Set([...nm, ...s.who])].map((n) => (
-                <label key={n}>
+                <label key={n} className={!s.who.includes(n) && hinted.includes(n) ? "who-hint" : undefined} title={!s.who.includes(n) && hinted.includes(n) ? "信息揭示、伏笔或备注里提到了，不一定在场；在场就勾上" : undefined}>
                   <input type="checkbox" checked={s.who.includes(n)} onChange={(e) => setSc("who", e.target.checked ? [...s.who, n] : s.who.filter((x) => x !== n))} />
                   {n}
+                  {!s.who.includes(n) && hinted.includes(n) && <small>被提到</small>}
                 </label>
               ))}
               {!nm.length && <span className="src">先到「人物」里加人物</span>}
@@ -654,9 +657,9 @@ function Det({ mode, sel, setSel, say, goEvent }: { mode: "simple" | "detail"; s
                 <button
                   className="btn sm"
                   type="button"
-                  title="按本场景的标题、目标、冲突等文字里出现的人名和别名勾选；写大纲时也会自动勾上新提到的人"
+                  title="按本场景的标题、目标、冲突、转折、结果里出现的人名和别名勾选；信息揭示和伏笔里只是被提到的人不算"
                   onClick={() => {
-                    const add = mentioned(chars, sceneText(s) + "\n" + (r.ch.scenes.length === 1 ? olText(r.ch) : "")).filter((n) => !s.who.includes(n));
+                    const add = mentioned(chars, whoText(s) + "\n" + (r.ch.scenes.length === 1 ? olText(r.ch) : "")).filter((n) => !s.who.includes(n));
                     if (!add.length) return toast("大纲里没认出新的人物");
                     setSc("who", [...s.who, ...add]);
                     toast(`已勾上：${add.join("、")}`);
@@ -816,7 +819,19 @@ function VolCard({ vi, setSel, say }: { vi: number; setSel: (s: Sel) => void; sa
   const edit = useStore((s) => s.edit);
   const v = vols[vi];
   const chs = allChapters(vols).filter((r) => r.v === vi);
-  const [n, setN] = useState<number>(v.plan || Math.max(chs.length, 6));
+  const [nAll, setNAll] = useState<number>(v.plan || Math.max(chs.length, 6));
+  const [nAdd, setNAdd] = useState<number>(() => Math.max(1, Math.min(T.SPLIT_MAX, (v.plan ?? 0) - chs.length > 0 ? (v.plan ?? 0) - chs.length : 6)));
+  // 本卷已经有章时默认「在卷末追加」，已有的章一概不动
+  const [mode, setMode] = useState<"add" | "all">(chs.length ? "add" : "all");
+  const add = mode === "add" && chs.length > 0;
+  const n = add ? nAdd : nAll;
+  const work = useStore((s) => s.work);
+  const [withText, setWithText] = useState(0);
+  useEffect(() => {
+    if (!work) return;
+    const ids = new Set(chs.map((r) => r.ch.id));
+    repo.allTexts(work.id).then((ts) => setWithText(ts.filter((t) => ids.has(t.id) && (t.words ?? 0) > 0).length));
+  }, [work?.id, chs.length]);
   const [tl, setTl] = useState(true);
   const [quick, setQuick] = useState<string | null>(null);
   const setV = (k: "outline" | "plan" | "goal" | "climax" | "hook" | "words", val: any) => edit("vols", (d) => void ((d[vi] as any)[k] = val));
@@ -843,15 +858,24 @@ function VolCard({ vi, setSel, say }: { vi: number; setSel: (s: Sel) => void; sa
         <Field label="卷末钩子" hint="让读者追下一卷的悬念">
           <input value={v.hook ?? ""} onChange={(e) => setV("hook", e.target.value)} />
         </Field>
-        <Field label="计划字数" hint={`已写的章 ${chs.length} 章`}>
+        <Field label="计划字数" hint={chs.length ? `本卷 ${chs.length} 章，其中 ${withText} 章有正文` : "本卷还没有章"}>
           <input type="number" min={0} step={10000} value={v.words ?? ""} placeholder="例如 300000" onChange={(e) => setV("words", e.target.value === "" ? null : +e.target.value)} />
         </Field>
       </div>
       <div className="addrow" style={{ marginTop: 4, flexWrap: "wrap" }}>
+        {chs.length > 0 && (
+          <label className="legend" style={{ display: "flex", alignItems: "center", gap: 6, margin: 0 }}>
+            <input type="radio" name={`split-${vi}`} checked={mode === "add"} onChange={() => setMode("add")} />
+            在本卷末（第 {chs[chs.length - 1].no} 章后）追加
+            <input type="number" min={1} max={T.SPLIT_MAX} value={nAdd} style={{ width: 72 }} aria-label="追加几章" onFocus={() => setMode("add")} onChange={(e) => setNAdd(Math.max(1, Math.min(T.SPLIT_MAX, Math.floor(+e.target.value) || 1)))} />
+            章，已有的章不动
+          </label>
+        )}
         <label className="legend" style={{ display: "flex", alignItems: "center", gap: 6, margin: 0 }}>
-          拆成
-          <input type="number" min={1} max={40} value={n} style={{ width: 64 }} aria-label="拆成几章" onChange={(e) => { const x = Math.max(1, Math.min(40, +e.target.value || 1)); setN(x); setV("plan", x); }} />
-          章
+          {chs.length > 0 && <input type="radio" name={`split-${vi}`} checked={mode === "all"} onChange={() => setMode("all")} />}
+          {chs.length > 0 ? "重新规划本卷，一共" : "拆成"}
+          <input type="number" min={1} max={T.SPLIT_MAX} value={nAll} style={{ width: 72 }} aria-label="拆成几章" title={`一次最多 ${T.SPLIT_MAX} 章；超过 ${T.SPLIT_BATCH} 章会先规划整卷走向，再每 ${T.SPLIT_BATCH} 章左右一批接着拆`} onFocus={() => setMode("all")} onChange={(e) => { const x = Math.max(1, Math.min(T.SPLIT_MAX, Math.floor(+e.target.value) || 1)); setNAll(x); setV("plan", x); }} />
+          章{chs.length > 0 && "（含已有的章，只填空着的）"}
         </label>
         <label className="legend" style={{ display: "flex", alignItems: "center", gap: 4, margin: 0 }}>
           <input type="checkbox" checked={tl} onChange={(e) => setTl(e.target.checked)} />
@@ -862,12 +886,20 @@ function VolCard({ vi, setSel, say }: { vi: number; setSel: (s: Sel) => void; sa
           disabled={!v.outline?.trim()}
           title={v.outline?.trim() ? "" : "先写卷大纲"}
           onClick={async () => {
-            say(<Empty>正在把卷大纲拆成 {n} 章……</Empty>);
+            const stop = new AbortController();
+            let got: T.SplitChapter[] = [];
+            const show = (p: T.SplitProgress) => {
+              got = p.list;
+              say(<SplitProgressView p={p} stop={() => stop.abort()} />);
+            };
+            show({ done: 0, total: n, step: add ? `正在接着第 ${chs[chs.length - 1].no} 章往下规划 ${n} 章……` : `正在把卷大纲拆成 ${n} 章……`, list: [] });
             try {
-              const list = await T.splitVolume(ctx(), vi, n);
-              say(<SplitPreview vi={vi} list={list} tl={tl} done={(node) => say(node)} />);
+              const list = await T.splitVolume(ctx(), vi, n, { signal: stop.signal, onProgress: show, append: add });
+              say(<SplitPreview vi={vi} list={list} tl={tl} append={add} done={(node) => say(node)} />);
             } catch (e) {
-              say(<p className="lint bad">{errText(e)}</p>);
+              // 分批拆到一半停下或出错：已经拆好的章先给预览，可以先写进去
+              const why = stop.signal.aborted ? `已停止，拆好了 ${got.length}/${n} 章。` : `拆到第 ${got.length + 1} 章附近时出错：${errText(e)}`;
+              say(got.length ? <SplitPreview vi={vi} list={got} tl={tl} append={add} note={why + "下面是已经拆好的，可以先写进大纲；以后再点一次拆章，已写进的章会保留，AI 照着它们补后面的。"} done={(node) => say(node)} /> : <p className="lint bad">{stop.signal.aborted ? "已停止。" : errText(e)}</p>);
             }
           }}
         >
@@ -967,26 +999,71 @@ function VolCard({ vi, setSel, say }: { vi: number; setSel: (s: Sel) => void; sa
   );
 }
 
-function SplitPreview({ vi, list, tl, done }: { vi: number; list: T.SplitChapter[]; tl: boolean; done: (n: ReturnType<typeof Empty>) => void }) {
+function SplitProgressView({ p, stop }: { p: T.SplitProgress; stop: () => void }) {
+  const [asked, setAsked] = useState(false);
+  return (
+    <div>
+      <p style={{ margin: "0 0 6px" }}>{p.step}</p>
+      {p.total > T.SPLIT_BATCH && (
+        <>
+          <progress max={p.total} value={p.done} style={{ width: "100%" }} />
+          <p className="empty" style={{ margin: "4px 0 8px" }}>
+            {p.done}/{p.total} 章。章数多时要一批一批拆，可以随时停下，已经拆好的章不会丢。
+          </p>
+          <button className="btn" type="button" disabled={asked} onClick={() => (setAsked(true), stop())}>
+            {asked ? "正在停止…" : "停止，先用已拆好的"}
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
+function SplitPreview({ vi, list, tl, done, note, append = false }: { vi: number; list: T.SplitChapter[]; tl: boolean; done: (n: ReturnType<typeof Empty>) => void; note?: string; append?: boolean }) {
   const vols = useStore((s) => s.vols);
+  const work = useStore((s) => s.work);
+  // 用全书章号，和大纲树上的编号一致；追加时预览里的章全是新建的
+  const [start] = useState(() => (append ? allChapters(useStore.getState().vols).filter((r) => r.v === vi).length : 0));
+  const chs = allChapters(vols).filter((r) => r.v === vi).slice(start);
+  const lastNo = allChapters(vols).filter((r) => r.v <= vi).length;
   const [on, setOn] = useState<boolean[]>(() => list.map(() => true));
-  // 用全书章号，和大纲树上的编号一致
-  const chs = allChapters(vols).filter((r) => r.v === vi);
+  // 已经写了正文的章默认不勾：大纲要照着正文写，别让 AI 的版本盖上去
+  const [texted, setTexted] = useState<Set<string>>(new Set());
+  useEffect(() => {
+    if (!work || append) return;
+    repo.allTexts(work.id).then((ts) => {
+      const has = new Set(ts.filter((t) => (t.words ?? 0) > 0).map((t) => t.id));
+      setTexted(has);
+      setOn((o) => o.map((x, i) => (chs[i] && has.has(chs[i].ch.id) ? false : x)));
+    });
+  }, [work?.id]);
   return (
     <div>
       <p style={{ margin: "0 0 4px" }}>
         <b>拆章预览</b>
       </p>
       <p className="empty" style={{ margin: "0 0 8px" }}>
-        勾选要用的章。已有的章只填空着的章名、大纲和钩子，已经有场景的章不加场景；多出来的在卷末新建。
+        {append ? `都接在第 ${lastNo} 章后面新建，已有的章不动。勾选要用的章。` : "勾选要用的章。已有的章只填空着的章名、大纲和钩子，已经有场景的章不加场景；多出来的在卷末新建。已经写了正文的章默认不勾。"}
       </p>
+      {note && <p className="lint" style={{ margin: "0 0 8px" }}>{note}</p>}
+      {list.length > 1 && (
+        <div className="addrow" style={{ marginTop: 0, marginBottom: 6 }}>
+          <button className="btn" type="button" onClick={() => setOn(list.map(() => true))}>
+            全选
+          </button>
+          <button className="btn" type="button" onClick={() => setOn(list.map(() => false))}>
+            全不选
+          </button>
+          <span className="muted">一共 {list.length} 章</span>
+        </div>
+      )}
       {list.map((x, i) => {
         const ex = chs[i]?.ch;
         return (
           <label className="sy-i" key={i}>
             <input type="checkbox" checked={on[i]} onChange={(e) => setOn(on.map((v, j) => (j === i ? e.target.checked : v)))} />
             <span>
-              <b>{ex ? `补第 ${chs[i].no} 章` : "新建"}：{x.t}</b>
+              <b>{ex ? `补第 ${chs[i].no} 章${texted.has(ex.id) ? "（已有正文）" : ""}` : `新建第 ${lastNo + i - chs.length + 1} 章`}：{x.t}</b>
               <small>{x.ol}</small>
               {x.scenes.length > 0 && <small>场景：{x.scenes.map((s) => s.t).join("、")}{ex?.scenes.length ? "（这一章已有场景，不加）" : ""}</small>}
             </span>
@@ -1001,7 +1078,7 @@ function SplitPreview({ vi, list, tl, done }: { vi: number; list: T.SplitChapter
           let res = { filled: 0, added: 0, scenes: 0 };
           const v = useStore.getState().vols[vi];
           useStore.getState().aiEdit(`拆卷大纲：${v?.title ?? ""}`, ["vols", "events"], (d) => {
-            res = applyVolumeSplit(d.vols as any, d.events as any, vi, list.map((x, i) => (on[i] ? x : null)), tl, useStore.getState().chars);
+            res = applyVolumeSplit(d.vols as any, d.events as any, vi, list.map((x, i) => (on[i] ? x : null)), tl, useStore.getState().chars, start);
           });
           toast(`已写进大纲：补全 ${res.filled} 章，新建 ${res.added} 章`);
           done(

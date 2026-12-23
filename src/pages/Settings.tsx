@@ -341,7 +341,7 @@ function VersionPanel() {
         {info && (
           <span>
             最新版本 <b>{info.latest}</b>
-            {info.publishedAt && `（${new Date(info.publishedAt).toLocaleDateString()} 发布）`}
+            {info.publishedAt && `（${info.publishedAt.slice(0, 10)} 发布）`}
           </span>
         )}
       </p>

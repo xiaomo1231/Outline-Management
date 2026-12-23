@@ -103,7 +103,19 @@ export function score(it: MemItem, curNo: number, upcoming: string[], now = Date
 
 export function layerFor(s: number, kind: MemItem["kind"]): number {
   const l = s >= 4 ? 1 : s >= 1.5 ? 2 : s >= -2 ? 3 : 4;
-  return kind === "decision" ? Math.min(l, 2) : l;
+  // 作者亲手存的灵感不往冷层降，和决定一样一直留在近期或中期
+  return kind === "decision" || kind === "inspire" ? Math.min(l, 2) : l;
+}
+
+/** 作者从助手存下的灵感，新的在前 */
+export async function inspirations(work: Id): Promise<MemItem[]> {
+  const db = await getDb();
+  return db.all<MemItem>(`SELECT * FROM memory WHERE work_id=? AND kind='inspire' ORDER BY created DESC`, [work]);
+}
+
+export async function deleteItem(id: Id) {
+  const db = await getDb();
+  await db.exec(`DELETE FROM memory WHERE id=?`, [id]);
 }
 
 /** 接下来 10 章大纲里会出现的人名、伏笔和场景标题，用来“看未来” */

@@ -71,8 +71,8 @@ describe("大纲、时间线、篇幅规划同步", () => {
   it("篇幅规划 → 大纲：给章标阶段，补建空章是可选项", () => {
     const plan = [newArc("雾港失踪案", "mystery", 6, 1)];
     const items = buildSync({ vols: vols(), events: [], plan }).items;
-    // 会改动大量章节，默认不勾，作者确认后再勾
-    expect(items.find((i) => i.key === "C1")?.on).toBe(false);
+    // 给章标阶段是「同步到大纲」的主项，默认勾上；补建空章会加很多章，默认不勾
+    expect(items.find((i) => i.key === "C1")?.on).toBe(true);
     expect(items.find((i) => i.key === "C3")?.on).toBe(false);
     const d = run({ vols: vols(), events: [], plan }, (k) => k === "C1" || k === "C3");
     const chs = allChapters(d.vols);

@@ -14,6 +14,11 @@ export function mentioned(chars: (Pick<Character, "name" | "f"> & Partial<Pick<C
 
 /** 场景卡里算「大纲」的文字 */
 export const SCENE_TEXT = ["t", "goal", "conf", "turn", "result", "plant", "pay", "reveal", "note"] as const;
+/** 自动勾出场人物只看这几项：信息揭示、伏笔、备注里写到的人常常只是被提到，不一定在场 */
+export const WHO_TEXT = ["t", "goal", "conf", "turn", "result"] as const;
+export function whoText(s: Partial<Scene>): string {
+  return WHO_TEXT.map((k) => (s[k] as string) || "").join("\n");
+}
 export function sceneText(s: Partial<Scene>): string {
   return SCENE_TEXT.map((k) => (s[k] as string) || "").join("\n");
 }

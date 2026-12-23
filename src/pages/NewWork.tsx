@@ -23,9 +23,14 @@ export default function NewWork() {
   const [keyOk, setKeyOk] = useState(true);
   const [chapWords, setChapWords] = useState(2500);
   const [style, setStyle] = useState<StyleSetup>(emptySetup());
+  const [fromTpl, setFromTpl] = useState(false);
   // 新书默认带上「我的常用限制」，作者可以在最后一步取消
   useEffect(() => {
-    repo.getSetting<WriteLimit[]>("limitTemplates", []).then((ls) => ls.length && setStyle((s) => (s.limits?.length ? s : { ...s, limits: ls.map(copyForBook) })));
+    repo.getSetting<WriteLimit[]>("limitTemplates", []).then((ls) => {
+      if (!ls.length) return;
+      setFromTpl(true);
+      setStyle((s) => (s.limits?.length ? s : { ...s, limits: ls.map(copyForBook) }));
+    });
   }, []);
 
   const info = () => ({ name: name.trim() || "未命名作品", intro: intro.trim(), goal: Math.max(100, goal || 2000), chapWords: Math.max(500, chapWords || 2500) });
@@ -182,7 +187,7 @@ export default function NewWork() {
       )}
       {step === 3 && (
         <div style={{ maxWidth: 760, marginTop: 16 }}>
-          <p className="muted" style={{ margin: "0 0 8px" }}>写作限制（可选）：这本书里不想让 AI 写的词、内容和情节。已经勾上了你的常用限制，以后在「风格与限制」页随时改。</p>
+          <p className="muted" style={{ margin: "0 0 8px" }}>写作限制（可选）：这本书里不想让 AI 写的词、内容和情节。{fromTpl ? "已经带上了你存的常用限制，" : "你还没有存过常用限制，下面是默认的几条，"}以后在「风格与限制」页随时改。</p>
           <LimitsPanel compact value={style.limits ?? []} names={[]} onChange={(v) => setStyle({ ...style, limits: v })} />
         </div>
       )}
