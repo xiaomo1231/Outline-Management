@@ -252,7 +252,9 @@ function DayReport({ work }: { work: string }) {
         setLines([
           `欢迎！今天的目标是 ${s.work?.goal.toLocaleString()} 字，写作页底栏会实时显示进度。`,
           "写的内容每隔几秒自动保存，不用手动点保存。",
-          "不知道从哪开始？先去「大纲」写一句话梗概，或者直接在这里开写。",
+          s.vols.flatMap((v) => v.chapters).filter((c) => c.status !== "大纲").length >= 3
+            ? "已经写了好几章？到「大纲」点「整理旧稿」，把旧章归档、补大纲和人物，AI 才接得上前情。"
+            : "不知道从哪开始？先去「大纲」写一句话梗概，或者直接在这里开写。",
         ]);
         return;
       }

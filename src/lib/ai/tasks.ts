@@ -64,8 +64,8 @@ export interface ScanResult {
 }
 
 /** 从已写章节整理人物：更新已有人物、发现新人物 */
-export async function scanCharacters(c: Ctx): Promise<ScanResult> {
-  const chs = allChapters(c.vols);
+export async function scanCharacters(c: Ctx, only?: (no: number) => boolean): Promise<ScanResult> {
+  const chs = allChapters(c.vols).filter((r) => !only || only(r.no));
   const texts: string[] = [];
   for (const r of chs) {
     const t = await repo.loadText(r.ch.id);

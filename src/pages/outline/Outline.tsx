@@ -9,6 +9,7 @@ import { Plan, PlanActions } from "./Plan";
 import { names } from "./ctx";
 import { Guide } from "../../components/Guide";
 import { RouteCard } from "../../components/RouteCard";
+import { OldDrafts } from "./OldDrafts";
 
 export type Say = (node: ReactNode) => void;
 type Tab = "chars" | "tree" | "events" | "plan";
@@ -73,6 +74,7 @@ export default function Outline() {
     return { ch: has ? cur : vols[0]?.chapters[0]?.id ?? null, s: -1 };
   });
   const [esel, setEsel] = useState<string | null>(null);
+  const [old, setOld] = useState(false);
   const [ai, setAi] = useState<{ tab: Tab; node: ReactNode } | null>(null);
   const say: Say = (node) => setAi({ tab, node });
   const shown = ai && ai.tab === tab ? ai.node : <Empty>{HINT[tab]}</Empty>;
@@ -99,7 +101,13 @@ export default function Outline() {
         {tab === "tree" && <TreeActions mode={omode} setMode={setOmode} say={say} onSync={() => openSync("tree")} sel={sel} setSel={setSel} />}
         {tab === "events" && <EventActions mode={emode} setMode={setEmode} say={say} onSync={() => openSync("events")} />}
         {tab === "plan" && <PlanActions say={say} onSync={() => openSync("plan")} />}
+        {(tab === "tree" || tab === "events") && !old && (
+          <button className="btn" type="button" title="把已写的旧章一起归档、补本章大纲、整理人物、提取时间线事件" onClick={() => setOld(true)}>
+            整理旧稿
+          </button>
+        )}
       </div>
+      <OldDrafts key={old ? "open" : "auto"} force={old} onClose={() => setOld(false)} />
       <RouteCard
         go={{
           intro: () => {

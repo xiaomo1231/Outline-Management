@@ -53,27 +53,7 @@ export function CharActions({ mode, setMode, say }: { mode: CharMode; setMode: (
           try {
             const r = await T.scanCharacters(ctx());
             if (!r.updates.length && !r.added.length) return say(<Empty>还没有正文，或者没有发现新的人物信息。</Empty>);
-            const lines: string[] = [];
-            useStore.getState().aiEdit("从正文整理人物", ["chars"], (d) => {
-              for (const u of r.updates) {
-                const p = d.chars.find((x) => x.name === u.name);
-                if (!p || !u.field || !u.value) continue;
-                // 已填的内容不覆盖，只有“关系”这类会变的项追加
-                if (p.f[u.field] && u.field !== "rel") continue;
-                p.f[u.field] = u.field === "rel" && p.f.rel ? p.f.rel + "；" + u.value : u.value;
-                (p.ai ??= {})[u.field] = 1;
-                (p.src ??= {})[u.field] = `第${u.ch}章`;
-                lines.push(`${p.name} · ${fieldLabel(u.field)}`);
-              }
-              for (const a of r.added) {
-                if (d.chars.some((x) => x.name === a.name)) continue;
-                const ai: Record<string, 1> = {};
-                const src: Record<string, string> = {};
-                Object.keys(a.fields || {}).forEach((k) => ((ai[k] = 1), (src[k] = `第${a.ch}章`)));
-                d.chars.push({ id: uid("p"), role: ROLES.includes(a.role) ? a.role : "配角", name: a.name, f: a.fields || {}, ai, src });
-                lines.push(`新发现人物：${a.name}`);
-              }
-            });
+            const lines = applyCharScan(r);
             say(
               <>
                 <p style={{ margin: "0 0 8px" }}>更新了 {lines.length} 处：</p>
@@ -90,6 +70,31 @@ export function CharActions({ mode, setMode, say }: { mode: CharMode; setMode: (
       </AsyncButton>
     </div>
   );
+}
+
+/** 把「从正文整理人物」的结果写进人物表：已填的不覆盖，只有“关系”追加；返回改了哪些 */
+export function applyCharScan(r: T.ScanResult): string[] {
+  const lines: string[] = [];
+  useStore.getState().aiEdit("从正文整理人物", ["chars"], (d) => {
+    for (const u of r.updates) {
+      const p = d.chars.find((x) => x.name === u.name);
+      if (!p || !u.field || !u.value) continue;
+      if (p.f[u.field] && u.field !== "rel") continue;
+      p.f[u.field] = u.field === "rel" && p.f.rel ? p.f.rel + "；" + u.value : u.value;
+      (p.ai ??= {})[u.field] = 1;
+      (p.src ??= {})[u.field] = `第${u.ch}章`;
+      lines.push(`${p.name} · ${fieldLabel(u.field)}`);
+    }
+    for (const a of r.added) {
+      if (d.chars.some((x) => x.name === a.name)) continue;
+      const ai: Record<string, 1> = {};
+      const src: Record<string, string> = {};
+      Object.keys(a.fields || {}).forEach((k) => ((ai[k] = 1), (src[k] = `第${a.ch}章`)));
+      d.chars.push({ id: uid("p"), role: ROLES.includes(a.role) ? a.role : "配角", name: a.name, f: a.fields || {}, ai, src });
+      lines.push(`新发现人物：${a.name}`);
+    }
+  });
+  return lines;
 }
 
 async function draft(i: number, scope: string, say: Say) {
