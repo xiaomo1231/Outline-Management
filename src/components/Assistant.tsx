@@ -292,6 +292,7 @@ export default function Assistant() {
     const r = findChapter(useStore.getState().vols, chapterId);
     await mem.addItem(work.id, kind, clip(tidyAnswer(content), 400), r?.no ?? 0, "AI 助手对话", kind === "rejected" ? 3 : 1);
     markSaved(i, kind);
+    window.dispatchEvent(new Event("moshu:inspire"));
     toast(kind === "decision" ? "已作为“决定”记进记忆，以后 AI 会照这个来" : kind === "rejected" ? "已记下，以后不再推荐这个方向" : "已存进灵感，在写作页右侧「灵感」里能找到");
   }
 

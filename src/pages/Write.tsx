@@ -9,7 +9,7 @@ import { ScanHighlight, scanKey, setLimitScan } from "../components/scanDeco";
 import { AiResult, BanModal, NoteConflicts, marked } from "../components/LimitBits";
 import { latinWords, scanLimits, splitLimitNote, type LimitHit, type ScanOpts } from "../lib/limits";
 import { namesOf } from "../lib/mention";
-import type { WriteLimit } from "../lib/types";
+import type { MemItem, WriteLimit } from "../lib/types";
 import { KeepCaret } from "../components/keepCaret";
 import { SelectionUi, keepSelKey } from "../components/selectionUi";
 import { AiRangeTrack, aiRangeNow, markAiRange } from "../components/aiRange";
@@ -19,6 +19,7 @@ import { persistChapter, readDraft, clearDraft, snapshot, shrinkToast, writeDraf
 import { changeOf, diffText } from "../lib/diff";
 import { loadInto, publishText, setDoc } from "../lib/editorText";
 import * as repo from "../lib/repo";
+import * as mem from "../lib/memory";
 import { allChapters, findChapter, newChapter, plants, type ChRef } from "../lib/outline";
 import { FocusField } from "../components/FocusField";
 import { focusSummary } from "../lib/focus";
@@ -1094,6 +1095,8 @@ export default function Write() {
             </div>
           </div>
 
+          <Inspirations workId={work.id} />
+
           <div className="panel">
             <h3>出场人物</h3>
             {people.length ? (
@@ -1210,6 +1213,59 @@ function FocusUsed({ focus }: { focus?: string }) {
       <b>这次照着的写作重点：</b>
       {focus}
     </p>
+  );
+}
+
+/** 写作页右侧「灵感」：从助手存下的灵感集中放在这里，随时找回 */
+function Inspirations({ workId }: { workId: string }) {
+  const [list, setList] = useState<MemItem[]>([]);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    const load = () => void mem.inspirations(workId).then(setList).catch(() => {});
+    load();
+    window.addEventListener("moshu:inspire", load);
+    return () => window.removeEventListener("moshu:inspire", load);
+  }, [workId]);
+  return (
+    <div className="panel">
+      <h3 className="h3-act">
+        <span>灵感 {list.length > 0 && <small className="muted">{list.length} 条</small>}</span>
+        {list.length > 0 && (
+          <button className="btn sm" type="button" onClick={() => setOpen(!open)}>
+            {open ? "收起" : "展开"}
+          </button>
+        )}
+      </h3>
+      {!list.length ? (
+        <Empty>在 AI 助手的回答下点「存为灵感」，就会存到这里。写作时 AI 也会参考。</Empty>
+      ) : (
+        <ul className="insp">
+          {(open ? list : list.slice(0, 2)).map((x) => (
+            <li key={x.id}>
+              <p>{x.text}</p>
+              <small className="muted">
+                {x.ch ? `第${x.ch}章时存的` : ""}
+                <button type="button" className="linkish" onClick={() => navigator.clipboard?.writeText(x.text).then(() => toast("已复制"))}>
+                  复制
+                </button>
+                <button
+                  type="button"
+                  className="linkish"
+                  onClick={async () => {
+                    await mem.deleteItem(x.id);
+                    setList(list.filter((y) => y.id !== x.id));
+                    toast("已删掉这条灵感");
+                  }}
+                >
+                  删除
+                </button>
+              </small>
+            </li>
+          ))}
+          {!open && list.length > 2 && <li className="muted">还有 {list.length - 2} 条，点「展开」</li>}
+        </ul>
+      )}
+    </div>
   );
 }
 
