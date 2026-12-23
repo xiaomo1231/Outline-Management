@@ -138,12 +138,13 @@ function MemoryBar({ work }: { work: string }) {
     };
   }, [work, page]);
   if (!h) return null;
-  const bad = h.overdue || h.lastScript?.ok === false || h.lastModel?.ok === false;
+  // 只是今天还没到点整理不算出错，不用红色；真的整理出错才标红
+  const bad = h.lastScript?.ok === false || h.lastModel?.ok === false;
   return (
     <button type="button" className={"membar" + (bad ? " bad" : "")} onClick={() => useStore.getState().go("memory")} title="记忆健康，点开看详情">
       <i />
       记忆 {h.counts.reduce((a, b) => a + b, 0)} 条
-      {h.overdue ? " · 今天还没整理" : h.lastScript ? ` · 上次整理 ${new Date(h.lastScript.at).toLocaleDateString()}` : ""}
+      {bad ? " · 整理出错了" : h.overdue ? " · 待整理" : h.lastScript ? ` · 上次整理 ${md(h.lastScript.at)}` : ""}
     </button>
   );
 }
@@ -264,7 +265,7 @@ function DayReport({ work }: { work: string }) {
   }, [work]);
   useEffect(() => {
     if (!lines) return;
-    const t = setTimeout(() => setLines(null), 20_000);
+    const t = setTimeout(() => setLines(null), 10_000);
     return () => clearTimeout(t);
   }, [lines]);
   if (!lines) return null;
@@ -279,4 +280,10 @@ function DayReport({ work }: { work: string }) {
       </button>
     </div>
   );
+}
+
+/** 月日，比如「12月23日」，不跟浏览器的日期格式走 */
+function md(at: number) {
+  const d = new Date(at);
+  return `${d.getMonth() + 1}月${d.getDate()}日`;
 }

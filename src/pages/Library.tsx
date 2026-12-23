@@ -91,7 +91,7 @@ export default function Library() {
           </p>
           {txt.rest.trim() && (
             <label className="legend">
-              <input type="checkbox" checked={txt.restAsChapter} onChange={(e) => setTxt({ ...txt, restAsChapter: e.target.checked })} /> 第一章前面还有 {countWords(txt.rest).toLocaleString()} 字没归到任何章（现在只拿来当简介，简介最多 300 字）。勾上就把这段也导入成开头一章「引子」。
+              <input type="checkbox" checked={txt.restAsChapter} onChange={(e) => setTxt({ ...txt, restAsChapter: e.target.checked })} /> {txt.rest.trim().length <= 300 ? `第一章前面的 ${countWords(txt.rest).toLocaleString()} 字已经当作上面的简介。想让它也出现在正文里，勾上就导入成开头一章「引子」。` : `第一章前面还有 ${countWords(txt.rest).toLocaleString()} 字没归到任何章（现在只拿前 300 字当简介）。勾上就把这段也导入成开头一章「引子」。`}
             </label>
           )}
           <div className="txt-chs">

@@ -13,6 +13,8 @@ export function today(d = new Date()): string {
  * 空白不计。
  */
 export function countWords(text: string): number {
+  // 全角空格（段首缩进）不算字，不然导入预览和导入后的字数对不上
+  text = text.replace(/\u3000/g, " ");
   const cjk = text.match(/[　-〿㐀-䶿一-鿿豈-﫿＀-￯]/g)?.length ?? 0;
   const latin = text.replace(/[　-〿㐀-䶿一-鿿豈-﫿＀-￯]/g, " ").match(/[A-Za-z0-9]+/g)?.length ?? 0;
   return cjk + latin;
