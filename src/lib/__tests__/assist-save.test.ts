@@ -41,3 +41,19 @@ describe("改名联动大纲文字", () => {
     expect(countNameText(d, "林霁")).toBe(0);
   });
 });
+
+import { buildSync, newChapter } from "../outline";
+describe("同步去重", () => {
+  it("同章同天、人物有交集的场景和事件：默认关联，不新建", () => {
+    const c = newChapter("第一章");
+    c.scenes.push({ id: "s1", t: "报警", goal: "", conf: "", who: ["林霁"], plant: "", pay: "", day: 1 });
+    const events: any[] = [{ id: "e1", day: 1, ch: c.id, t: "林霁报警，周砚接案", who: "林霁、周砚", ty: "main" }];
+    const { items } = buildSync({ vols: [{ id: "v", title: "一", chapters: [c] }], events, plan: [] });
+    expect(items.find((i) => i.key === "BLs1")?.on).toBe(true);
+    expect(items.find((i) => i.key === "Bs1")?.on).toBe(false);
+    const d: any = { vols: [{ id: "v", title: "一", chapters: [structuredClone(c)] }], events: structuredClone(events), plan: [] };
+    for (const it of items) if (it.on) it.run(d, []);
+    expect(d.events).toHaveLength(1);
+    expect(d.vols[0].chapters[0].scenes[0].ev).toBe("e1");
+  });
+});

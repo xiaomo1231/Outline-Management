@@ -255,7 +255,7 @@ function SyncPanel({ focus, done }: { focus: Tab; done: (n: ReactNode) => void }
           </div>
         );
       })}
-      <button className="btn primary" type="button" id="sy-go" disabled={!items.length} onClick={run}>
+      <button className="btn primary" type="button" id="sy-go" disabled={!items.some((i) => on[i.key])} title={items.some((i) => on[i.key]) ? "" : "先勾选要执行的项"} onClick={run}>
         执行勾选的改动
       </button>
     </div>

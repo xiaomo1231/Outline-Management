@@ -132,7 +132,8 @@ describe("M17 删除事件段或阶段后，章节的所属阶段跟着调整", 
 describe("M19 同步可以重复执行", () => {
   it("第二次同步不会把整章事件又变回场景", () => {
     const d = { vols: [{ id: "v", title: "一", chapters: [ch("c1", [], "甲"), ch("c2", [], "乙")] }] as Volume[], events: [] as StoryEvent[], plan: [] as Arc[] };
-    for (const x of buildSync(d).items) if (x.on) x.run(d, []);
+    // 整章事件的天数是推断的，默认不勾；作者勾上执行
+    for (const x of buildSync(d).items) if (x.on || x.key.startsWith("BC")) x.run(d, []);
     expect(d.events.length).toBe(2);
     expect(buildSync(d).items).toEqual([]);
   });

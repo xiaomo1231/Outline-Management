@@ -12,14 +12,15 @@ describe("按模拟用户反馈的修改", () => {
     expect(dayGuess(vols, rs[0])).toEqual({ day: 10, sure: true });
   });
 
-  it("没有场景的章也能进时间线；推断的天数默认不勾；篇幅规划同步默认不勾", () => {
+  it("没有场景的章也能进时间线；推断的天数默认不勾", () => {
     const a = { ...newChapter("开篇"), ol: "主角到边城" };
     const b = newChapter("");
     b.scenes.push({ id: "s1", t: "夜巡", goal: "", conf: "", who: [], plant: "", pay: "" });
     const vols: Volume[] = [{ id: "v", title: "一", chapters: [a, b] }];
     const { items } = buildSync({ vols, events: [], plan: [] });
     const ch = items.find((i) => i.key === "BC" + a.id)!;
-    expect(ch.on).toBe(true);
+    // 整章的天数是按章节顺序推断的，和说明一致：默认不勾
+    expect(ch.on).toBe(false);
     const d = { vols: structuredClone(vols), events: [] as any[], plan: [] };
     ch.run(d, []);
     expect(d.events[0]).toMatchObject({ ch: a.id, t: "开篇", process: "主角到边城", day: 1 });
