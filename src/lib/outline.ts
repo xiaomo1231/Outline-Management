@@ -352,7 +352,8 @@ export interface SplitChapterIn {
  * 把 AI 拆好的逐章大纲放进第 v 卷：按顺序先填这一卷已有的章（只填空着的章名、大纲、钩子；
  * 已经有场景的章不加场景），不够再在卷末新建章。新场景自动加进时间线。
  */
-export function applyVolumeSplit(vols: Volume[], events: StoryEvent[], v: number, list: (SplitChapterIn | null)[], toTimeline = true, chars: Pick<Character, "name" | "f">[] = []): { filled: number; added: number; scenes: number } {
+/** start：list 第一条对应卷内第几章（追加时是本卷现有章数，全部新建） */
+export function applyVolumeSplit(vols: Volume[], events: StoryEvent[], v: number, list: (SplitChapterIn | null)[], toTimeline = true, chars: Pick<Character, "name" | "f">[] = [], start = 0): { filled: number; added: number; scenes: number } {
   const vol = vols[v];
   let filled = 0;
   let added = 0;
@@ -363,7 +364,7 @@ export function applyVolumeSplit(vols: Volume[], events: StoryEvent[], v: number
   list.forEach((x, i) => {
     // 没勾选的跳过
     if (!x) return;
-    let ch = i < base ? vol.chapters[i] : undefined;
+    let ch = i + start < base ? vol.chapters[i + start] : undefined;
     if (ch) {
       let touched = false;
       if (!ch.title.trim() && x.t) (ch.title = x.t), (touched = true);

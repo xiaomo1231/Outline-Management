@@ -9,6 +9,7 @@ import { compileStyle, DIMS, leak, normDraft } from "../style";
 import { describe } from "../chars";
 import * as repo from "../repo";
 import { clip, countWords } from "../util";
+import { archiveMap } from "./archive";
 import { DEFAULT_CONT_LEN, lenSpec, writeToTarget } from "./length";
 import { getBible } from "../memory";
 import { olText } from "../chapterOutline";
@@ -273,6 +274,28 @@ export interface SplitProgress {
 export interface SplitOpts {
   signal?: AbortSignal;
   onProgress?: (p: SplitProgress) => void;
+  /** 在本卷最后一章后面接着加 n 章，已有的章一概不动 */
+  append?: boolean;
+}
+
+/** 拆卷时卷内已有章的情况：哪些写了正文、正文讲了什么（归档摘要，没归档取开头一段） */
+async function volFacts(c: Ctx, chs: ChRef[]): Promise<Map<string, string>> {
+  if (!chs.length) return new Map();
+  const texts = new Map((await repo.allTexts(c.work.id).catch(() => [])).map((t) => [t.id, t.plain ?? ""]));
+  const arcs = await archiveMap(c.work.id).catch(() => new Map<string, { summary?: string }>());
+  const out = new Map<string, string>();
+  for (const r of chs) {
+    const t = texts.get(r.ch.id)?.trim();
+    if (!t) continue;
+    out.set(r.ch.id, arcs.get(r.ch.id)?.summary || r.ch.summary || clip(t.replace(/\s+/g, " "), 300));
+  }
+  return out;
+}
+
+/** 前面几章里时间线已经到第几天（没有就是 0） */
+export function lastDay(events: StoryEvent[], chs: ChRef[], beforeNo: number): number {
+  const ids = new Set(chs.filter((r) => r.no < beforeNo).map((r) => r.ch.id));
+  return events.filter((e) => e.ch && ids.has(e.ch)).reduce((a, e) => Math.max(a, e.day), 0);
 }
 
 /** 把 n 章分成若干段，每段再分成不超过 SPLIT_BATCH 章的批；返回每批的 [起, 止)（卷内序号，从 0 开始）和所属段 */
@@ -296,14 +319,25 @@ export function splitPlan(n: number): { segs: [number, number][]; batches: { a: 
 export async function splitVolume(c: Ctx, v: number, n: number, o: SplitOpts = {}): Promise<SplitChapter[]> {
   n = Math.max(1, Math.min(SPLIT_MAX, Math.floor(n) || 1));
   const vol = c.vols[v];
-  const chs = allChapters(c.vols).filter((r) => r.v === v);
-  const firstNo = chs[0]?.no ?? allChapters(c.vols).filter((r) => r.v < v).length + 1;
+  const all = allChapters(c.vols);
+  const inVol = all.filter((r) => r.v === v);
+  const append = !!o.append && inVol.length > 0;
+  // 追加：已有的章不再拆，新章接在本卷最后一章后面
+  const chs = append ? [] : inVol;
+  const firstNo = append ? (inVol.length ? inVol[inVol.length - 1].no + 1 : all.filter((r) => r.v < v).length + 1) : (inVol[0]?.no ?? all.filter((r) => r.v < v).length + 1);
   const report = (done: number, step: string, list: SplitChapter[]) => o.onProgress?.({ done, total: n, step, list });
-  const head = `卷名：${vol?.title ?? ""}\n卷大纲：\n${vol?.outline ?? ""}`;
-  // 作者在这一卷已经写了的章，只给落在这一批范围里的
+  // 上一卷的卷末钩子、时间线已经到第几天：新的一卷从这里接着走，不要从第 1 天重新开始
+  const prevVol = v > 0 && !inVol.some((r) => r.no < firstNo) ? c.vols[v - 1] : undefined;
+  const day = lastDay(c.events, all, firstNo);
+  const carry = [prevVol?.hook?.trim() && `上一卷「${prevVol.title}」的卷末钩子：${prevVol.hook.trim()}，这一卷开头要接住它。`, day > 0 && `时间线上前面的章已经到第 ${day} 天，新章的故事时间从第 ${day} 天或之后接着算，不要从第 1 天重新开始。`].filter(Boolean).join("\n");
+  const head = `卷名：${vol?.title ?? ""}\n卷大纲：\n${vol?.outline ?? ""}${carry ? "\n" + carry : ""}`;
+  const facts = await volFacts(c, chs);
+  // 作者在这一卷已经写了的章，只给落在这一批范围里的；写了正文的带上正文概要，大纲要照着正文来
   const mine = (a: number, b: number, what = "这一批里") => {
-    const xs = chs.slice(a, b).filter((r) => r.ch.title || olText(r.ch) || r.ch.scenes.length);
-    return xs.length ? `\n${what}已经有的章（作者写的，要保留它们的意思，接着补全）：\n` + xs.map((r) => outlineOf(c, r)).join("\n") : "";
+    const xs = chs.slice(a, b).filter((r) => r.ch.title || olText(r.ch) || r.ch.scenes.length || facts.has(r.ch.id));
+    if (!xs.length) return "";
+    const anyText = xs.some((r) => facts.has(r.ch.id));
+    return `\n${what}已经有的章（作者写的，要保留它们的意思，接着补全）：\n` + xs.map((r) => outlineOf(c, r) + (facts.has(r.ch.id) ? `｜已写正文，正文讲的是：${facts.get(r.ch.id)}` : "")).join("\n") + (anyText ? "\n已写正文的章，本章大纲要照着正文概要写，不能改掉正文里已经发生的事。" : "");
   };
 
   report(0, "正在整理前文……", []);
@@ -316,7 +350,7 @@ export async function splitVolume(c: Ctx, v: number, n: number, o: SplitOpts = {
     const res = await chatJson<{ chapters: SplitChapter[] }>(
       [
         sysMsg,
-        user(`把下面这一卷的大纲拆成 ${SPLIT_ASK(n)}
+        user(`${append ? `这一卷已经写到第 ${firstNo - 1} 章，接着往下再规划 ` : "把下面这一卷的大纲拆成 "}${SPLIT_ASK(n)}
 ${SPLIT_RULE}
 ${priorBlock}
 ${head}
@@ -332,14 +366,14 @@ ${SPLIT_SHAPE}${limitsReminder(c, "plan")}`),
   }
 
   const { segs, batches } = splitPlan(n);
-  const range = (a: number, b: number) => `卷内第 ${a + 1}–${b} 章（全书第 ${firstNo + a}–${firstNo + b - 1} 章）`;
+  const range = (a: number, b: number) => (append ? `全书第 ${firstNo + a}–${firstNo + b - 1} 章（这次新加的第 ${a + 1}–${b} 章）` : `卷内第 ${a + 1}–${b} 章（全书第 ${firstNo + a}–${firstNo + b - 1} 章）`);
 
   // 第一步：把卷大纲按顺序分成几段，定下每段大致发生什么，后面每批照着拆，全卷的走向才连得上
   report(0, `正在规划 ${n} 章的整体走向（分成 ${segs.length} 段）……`, []);
   const segRes = await chatJson<{ segs: unknown }>(
     [
       sysMsg,
-      user(`这一卷计划写 ${n} 章。把下面的卷大纲按顺序分成 ${segs.length} 段，每段对应下面列出的章节范围，用 2–3 句写清这一段发生什么、推进到哪里、段末停在什么局面。
+      user(`${append ? `这一卷已经写到第 ${firstNo - 1} 章，接着再写 ${n} 章。把下面卷大纲里还没写到的部分` : `这一卷计划写 ${n} 章。把下面的卷大纲`}按顺序分成 ${segs.length} 段，每段对应下面列出的章节范围，用 2–3 句写清这一段发生什么、推进到哪里、段末停在什么局面。
 节奏要有起伏：整卷的转折和高潮按卷大纲分布在合适的段里，不要平均摊开，也不要都挤在最后。只用卷大纲和已有设定里的人物和事。
 ${priorBlock}
 ${head}
@@ -362,7 +396,7 @@ ${segs.map(([a, b], j) => `${j + 1}. ${range(a, b)}`).join("\n")}
     const recent = out.slice(-3).map((x, j) => `第${firstNo + out.length - Math.min(3, out.length) + j}章「${x.t}」：${x.ol}${x.hook ? "（章末：" + x.hook + "）" : ""}`);
     const nextSeg = bt.b === sb && bt.seg + 1 < segs.length ? `\n下一段（${range(...segs[bt.seg + 1])}）要写：${segOf(bt.seg + 1)}\n这一批最后一章要为下一段做好铺垫。` : "";
     report(out.length, `正在拆第 ${i + 1}/${batches.length} 批：${range(bt.a, bt.b)}……`, out);
-    const ask = `这一卷一共 ${n} 章，前面的章已经拆好。现在只拆${range(bt.a, bt.b)}，一共 ${SPLIT_ASK(k)}
+    const ask = `${append ? `这次在第 ${firstNo - 1} 章后面一共新加 ${n} 章` : `这一卷一共 ${n} 章`}，前面的章已经拆好。现在只拆${range(bt.a, bt.b)}，一共 ${SPLIT_ASK(k)}
 ${SPLIT_RULE}
 ${i === 0 ? priorBlock : ""}
 ${head}
