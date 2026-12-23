@@ -152,3 +152,38 @@ export function renameRefs(d: { chars: Character[]; vols: Volume[]; events: Stor
         .join("");
   for (const l of d.limits ?? []) if (l.who?.names.includes(from)) l.who.names = swap(l.who.names, from, to);
 }
+
+/** 大纲、时间线、卷纲里写着人名的文字字段（改名时一起看） */
+function nameTexts(d: { vols: Volume[]; events: StoryEvent[] }): [Record<string, any>, string][] {
+  const out: [Record<string, any>, string][] = [];
+  for (const v of d.vols) {
+    for (const k of ["title", "outline", "goal", "climax", "hook"]) out.push([v, k]);
+    for (const ch of v.chapters) {
+      for (const k of ["title", "ol", "hook", "fn", "note", "focus"]) out.push([ch, k]);
+      for (const sc of ch.scenes) for (const k of ["t", "goal", "conf", "turn", "result", "plant", "pay", "reveal", "note", "place"]) out.push([sc, k]);
+    }
+  }
+  for (const e of d.events) for (const k of ["t", "cause", "process", "result", "impact", "reveal", "note", "fore", "place"]) out.push([e, k]);
+  return out;
+}
+
+/** 大纲、时间线、卷纲里还有几处写着这个名字 */
+export function countNameText(d: { vols: Volume[]; events: StoryEvent[] }, name: string): number {
+  name = name.trim();
+  if (name.length < 2) return 0;
+  return nameTexts(d).reduce((a, [o, k]) => a + (typeof o[k] === "string" ? o[k].split(name).length - 1 : 0), 0);
+}
+
+/** 把大纲、时间线、卷纲文字里的旧名换成新名，返回换了几处 */
+export function replaceNameText(d: { vols: Volume[]; events: StoryEvent[] }, from: string, to: string): number {
+  from = from.trim();
+  to = to.trim();
+  if (from.length < 2 || !to || from === to) return 0;
+  let n = 0;
+  for (const [o, k] of nameTexts(d)) {
+    if (typeof o[k] !== "string" || !o[k].includes(from)) continue;
+    n += o[k].split(from).length - 1;
+    o[k] = o[k].split(from).join(to);
+  }
+  return n;
+}

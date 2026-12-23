@@ -27,3 +27,17 @@ describe("助手回答存进大纲前的整理", () => {
     expect(t[1].empties).toEqual(["b"]);
   });
 });
+
+import { countNameText, replaceNameText } from "../chars";
+describe("改名联动大纲文字", () => {
+  it("数出并替换章名、大纲、场景、事件里的旧名", () => {
+    const d: any = {
+      vols: [{ title: "卷", outline: "林霁查案", chapters: [{ title: "林霁报警", ol: "林霁和周砚", scenes: [{ t: "x", goal: "林霁要找到证据", who: [] }] }] }],
+      events: [{ t: "林霁报警", note: "" }],
+    };
+    expect(countNameText(d, "林霁")).toBe(5);
+    expect(replaceNameText(d, "林霁", "林霏")).toBe(5);
+    expect(d.vols[0].chapters[0].ol).toBe("林霏和周砚");
+    expect(countNameText(d, "林霁")).toBe(0);
+  });
+});

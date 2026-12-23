@@ -9,7 +9,7 @@ import { useSetting } from "../../lib/hooks";
 import { AsyncButton, Empty, Field, Issue } from "../../components/ui";
 import type { Say } from "./Outline";
 import type { Scene } from "../../lib/types";
-import { addMentioned, mentioned, SCENE_TEXT, sceneText } from "../../lib/mention";
+import { addMentioned, mentioned, sceneText, WHO_TEXT, whoText } from "../../lib/mention";
 import { ctx, names } from "./ctx";
 import { trashChapter, trashChapters, trashScene } from "../../lib/trash";
 import * as repo from "../../lib/repo";
@@ -524,6 +524,8 @@ function Det({ mode, sel, setSel, say, goEvent }: { mode: "simple" | "detail"; s
   const s = sel.s >= 0 ? r.ch.scenes[sel.s] : undefined;
   const D = mode === "detail";
   const nm = chars.map((c) => c.name).filter(Boolean);
+  // 只在信息揭示、伏笔、备注里出现的人：标成「被提到」，不自动勾
+  const hinted = s ? mentioned(chars, sceneText(s)).filter((n) => !mentioned(chars, whoText(s)).includes(n)) : [];
   const setCh = (k: string, v: any) => edit("vols", (d) => void ((d[r.v].chapters[r.c] as any)[k] = v));
   const setOlAll = (ol: string, seg: boolean) =>
     edit("vols", (d) => {
@@ -541,10 +543,10 @@ function Det({ mode, sel, setSel, say, goEvent }: { mode: "simple" | "detail"; s
         if (e) v = e.day;
       }
       // 改场景大纲时，按文字里新提到的人名（含别名）自动勾上出场人物
-      if ((SCENE_TEXT as readonly string[]).includes(k as string)) {
-        const before = sceneText(sc);
+      if ((WHO_TEXT as readonly string[]).includes(k as string)) {
+        const before = whoText(sc);
         sc[k] = v;
-        const who = addMentioned(sc.who, chars, before, sceneText(sc));
+        const who = addMentioned(sc.who, chars, before, whoText(sc));
         if (who !== sc.who) {
           sc.who = who;
           if (sc.ev) {
@@ -644,9 +646,10 @@ function Det({ mode, sel, setSel, say, goEvent }: { mode: "simple" | "detail"; s
           <Field label="出场人物">
             <div className="who">
               {[...new Set([...nm, ...s.who])].map((n) => (
-                <label key={n}>
+                <label key={n} className={!s.who.includes(n) && hinted.includes(n) ? "who-hint" : undefined} title={!s.who.includes(n) && hinted.includes(n) ? "信息揭示、伏笔或备注里提到了，不一定在场；在场就勾上" : undefined}>
                   <input type="checkbox" checked={s.who.includes(n)} onChange={(e) => setSc("who", e.target.checked ? [...s.who, n] : s.who.filter((x) => x !== n))} />
                   {n}
+                  {!s.who.includes(n) && hinted.includes(n) && <small>被提到</small>}
                 </label>
               ))}
               {!nm.length && <span className="src">先到「人物」里加人物</span>}
@@ -654,9 +657,9 @@ function Det({ mode, sel, setSel, say, goEvent }: { mode: "simple" | "detail"; s
                 <button
                   className="btn sm"
                   type="button"
-                  title="按本场景的标题、目标、冲突等文字里出现的人名和别名勾选；写大纲时也会自动勾上新提到的人"
+                  title="按本场景的标题、目标、冲突、转折、结果里出现的人名和别名勾选；信息揭示和伏笔里只是被提到的人不算"
                   onClick={() => {
-                    const add = mentioned(chars, sceneText(s) + "\n" + (r.ch.scenes.length === 1 ? olText(r.ch) : "")).filter((n) => !s.who.includes(n));
+                    const add = mentioned(chars, whoText(s) + "\n" + (r.ch.scenes.length === 1 ? olText(r.ch) : "")).filter((n) => !s.who.includes(n));
                     if (!add.length) return toast("大纲里没认出新的人物");
                     setSc("who", [...s.who, ...add]);
                     toast(`已勾上：${add.join("、")}`);

@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useStore, toast } from "../../lib/store";
 import CharLimits from "../../components/CharLimits";
 import { GROUPS, ROLES, SIMPLE, fieldLabel, fieldMode } from "../../lib/charFields";
-import { completion, renameRefs, snapshot } from "../../lib/chars";
+import { completion, countNameText, renameRefs, replaceNameText, snapshot } from "../../lib/chars";
 import { allChapters, findChapter } from "../../lib/outline";
 import * as T from "../../lib/ai/tasks";
 import { errText } from "../../lib/ai/client";
@@ -138,6 +138,70 @@ function nameBlur(e: { target: HTMLInputElement }) {
   nameBefore = to;
   if (from.trim() === to.trim()) return;
   useStore.getState().editMany(["vols", "events", "calls", "style"], (d) => renameRefs({ chars: d.chars, vols: d.vols, events: d.events, calls: d.calls, limits: d.style.limits }, from, to));
+  // 大纲、时间线文字里还写着旧名：问作者是全部换掉，还是保留旧名当别名
+  const st = useStore.getState();
+  const n = st.chars.some((c) => c.name.trim() === from.trim()) ? 0 : countNameText(st, from);
+  const p = st.chars.find((c) => c.name.trim() === to.trim());
+  if (n > 0 && p) setRename({ id: p.id, from: from.trim(), to: to.trim(), n });
+}
+
+/** 改名后待处理的旧名（只有一条，新的改名会顶掉旧的） */
+type Pending = { id: string; from: string; to: string; n: number };
+let pending: Pending | null = null;
+const subs = new Set<(p: Pending | null) => void>();
+function setRename(p: Pending | null) {
+  pending = p;
+  subs.forEach((f) => f(p));
+}
+
+/** 改名提示：大纲和时间线里还有 N 处旧名，全部替换或记为别名 */
+function RenamePrompt() {
+  const [p, setP] = useState<Pending | null>(pending);
+  useEffect(() => {
+    subs.add(setP);
+    return () => void subs.delete(setP);
+  }, []);
+  if (!p) return null;
+  return (
+    <div className="panel" role="alert" style={{ marginBottom: 10, background: "var(--accent-soft)" }}>
+      <p style={{ margin: "0 0 6px" }}>
+        「{p.from}」改成了「{p.to}」。出场人物、视角、事件人物、称呼表已经跟着改了，但大纲、时间线和卷纲的文字里还有 <b>{p.n}</b> 处写着「{p.from}」。
+      </p>
+      <div className="addrow" style={{ marginTop: 0 }}>
+        <button
+          className="btn primary"
+          type="button"
+          onClick={() => {
+            let n = 0;
+            useStore.getState().editMany(["vols", "events"], (d) => void (n = replaceNameText(d, p.from, p.to)));
+            toast(`已把 ${n} 处「${p.from}」换成「${p.to}」。正文没动，要换正文用写作页的「查找 → 全书替换」`);
+            setRename(null);
+          }}
+        >
+          全部换成「{p.to}」
+        </button>
+        <button
+          className="btn"
+          type="button"
+          onClick={() => {
+            useStore.getState().edit("chars", (d) => {
+              const c = d.find((x) => x.id === p.id);
+              if (!c) return;
+              const al = (c.f.alias || "").split(/[、，,]/).map((x) => x.trim()).filter(Boolean);
+              if (!al.includes(p.from)) c.f.alias = [...al, p.from].join("、");
+            });
+            toast(`已把「${p.from}」记为「${p.to}」的别名，识别人物时两个名字都算`);
+            setRename(null);
+          }}
+        >
+          保留旧名，记为别名
+        </button>
+        <button className="btn" type="button" onClick={() => setRename(null)}>
+          先不管
+        </button>
+      </div>
+    </div>
+  );
 }
 
 function setField(id: string, k: string, v: string) {
@@ -154,6 +218,8 @@ export function SimpleChars({ say }: { say: Say }) {
   const edit = useStore((s) => s.edit);
   if (!chars.length) return <Empty>还没有人物，点右上角「添加人物」。</Empty>;
   return (
+    <>
+    <RenamePrompt />
     <div className="chars">
       {chars.map((c, i) => (
         <div className="cc" key={c.id}>
@@ -190,6 +256,7 @@ export function SimpleChars({ say }: { say: Say }) {
         </div>
       ))}
     </div>
+    </>
   );
 }
 
@@ -260,6 +327,8 @@ export function DetailChars({ say }: { say: Say }) {
   const changes = (c.changes ?? []).slice().sort((a, b) => (findChapter(vols, a.ch)?.no ?? Infinity) - (findChapter(vols, b.ch)?.no ?? Infinity));
 
   return (
+    <>
+    <RenamePrompt />
     <div className="cd">
       <div className="cd-list">
         {chars.map((x, i) => {
@@ -532,6 +601,7 @@ export function DetailChars({ say }: { say: Say }) {
         <CallTable />
       </div>
     </div>
+    </>
   );
 }
 

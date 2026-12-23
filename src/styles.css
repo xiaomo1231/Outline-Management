@@ -752,3 +752,4 @@ textarea.ol-free.big{min-height:50vh}
 .save-box .save-row{display:flex;flex-direction:column;gap:3px}
 .save-box .save-row input:not([type]),.save-box .save-row textarea{width:100%;box-sizing:border-box;font:inherit;padding:4px 6px;border:1px solid var(--line);border-radius:5px;background:var(--paper);color:var(--ink)}
 .save-box .save-opts{display:flex;flex-direction:column;gap:2px}
+.who label.who-hint{border-style:dashed;opacity:.85}.who label small{margin-left:3px;color:var(--muted);font-size:11px}
