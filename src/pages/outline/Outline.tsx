@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useStore, toast } from "../../lib/store";
 import { buildSync, RUN_ORDER, SEC, type SyncItem, type SyncSec } from "../../lib/outline";
 import { Empty } from "../../components/ui";
@@ -73,6 +73,10 @@ export default function Outline() {
     const has = cur && vols.some((v) => v.chapters.some((c) => c.id === cur));
     return { ch: has ? cur : vols[0]?.chapters[0]?.id ?? null, s: -1 };
   });
+  // 大纲页选中的章就是「当前章」：助手、写作页都跟着它
+  useEffect(() => {
+    if (sel.ch && useStore.getState().chapterId !== sel.ch) useStore.setState({ chapterId: sel.ch });
+  }, [sel.ch]);
   const [esel, setEsel] = useState<string | null>(null);
   const [old, setOld] = useState(false);
   const [ai, setAi] = useState<{ tab: Tab; node: ReactNode } | null>(null);

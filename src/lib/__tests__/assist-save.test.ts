@@ -1,0 +1,29 @@
+import { describe, expect, it } from "vitest";
+import { dropTrailingAsk, outlineTargets, plainMd, splitOptions, tidyAnswer } from "../assistSave";
+
+describe("助手回答存进大纲前的整理", () => {
+  it("去掉 Markdown 符号和结尾问句", () => {
+    expect(plainMd("## 标题\n**林舟**去了码头，*悄悄地*。")).toBe("标题\n林舟去了码头，悄悄地。");
+    expect(dropTrailingAsk("方向一：码头\n方向二：旧宅\n\n你更想先推哪一个？")).toBe("方向一：码头\n方向二：旧宅");
+    expect(tidyAnswer("**好**\n需要我再展开吗")).toBe("好");
+  });
+
+  it("认出编号方案，最后一条去掉问句", () => {
+    const o = splitOptions("可以这样：\n1. 码头夜会：林舟独自赴约\n2. 旧宅搜查：苏晚带路\n3. 茶楼对峙：老陈摊牌\n你更想先推哪一个？");
+    expect(o.map((x) => x.t)).toEqual(["码头夜会", "旧宅搜查", "茶楼对峙"]);
+    expect(o[2].body).toBe("老陈摊牌");
+    expect(splitOptions("方向一：码头\n方向二：旧宅").length).toBe(2);
+    expect(splitOptions("只有一段话")).toEqual([]);
+  });
+
+  it("多章大纲：和已有章同名的标成重复，列出本章大纲空着的章", () => {
+    const chs = [
+      { id: "a", title: "雨天的绣球", ol: "已有" },
+      { id: "b", title: "", ol: "" },
+    ];
+    const t = outlineTargets(chs as any, [{ t: "雨天的绣球" }, { t: "新的一章" }]);
+    expect(t[0].dup).toBe("a");
+    expect(t[1].dup).toBeNull();
+    expect(t[1].empties).toEqual(["b"]);
+  });
+});

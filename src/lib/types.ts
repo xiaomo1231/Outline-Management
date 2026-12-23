@@ -357,6 +357,8 @@ export interface ChatMsg {
   at: number;
   /** 这次参考了哪些资料 */
   refs?: string[];
+  /** 这条回答已经存去了哪里（记忆、大纲、时间线……），按钮显示「已存 ✓」 */
+  saved?: string[];
 }
 export interface Chat {
   id: Id;

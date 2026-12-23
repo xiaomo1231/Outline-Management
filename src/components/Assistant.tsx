@@ -12,6 +12,9 @@ import { clip, uid } from "../lib/util";
 import type { Chat, ChatMsg } from "../lib/types";
 import { ctx } from "../pages/outline/ctx";
 import { Md } from "./Md";
+import { outlineTargets, splitOptions, tidyAnswer } from "../lib/assistSave";
+import { olText } from "../lib/chapterOutline";
+import { sceneToEvent, sortEvents } from "../lib/outline";
 
 const MODES: [string, string][] = [
   ["找思路", "给 3–5 个明显不同的方向，每个写清用到了哪些已有的线、会和什么冲突、代价是什么。只写方向，不写成段的正文。避开常见套路。"],
@@ -278,43 +281,21 @@ export default function Assistant() {
     }
   }
 
-  async function remember(kind: "decision" | "rejected" | "inspire", content: string) {
+  /** 记下这条回答存去了哪里，按钮变成「已存 ✓」 */
+  function markSaved(i: number, what: string) {
+    if (!chatObj) return;
+    const msgs = chatObj.msgs.map((m, j) => (j === i ? { ...m, saved: [...new Set([...(m.saved ?? []), what])] } : m));
+    void persist({ ...chatObj, msgs });
+  }
+
+  async function remember(i: number, kind: "decision" | "rejected" | "inspire", content: string) {
     const r = findChapter(useStore.getState().vols, chapterId);
-    await mem.addItem(work.id, kind, clip(content, 400), r?.no ?? 0, "AI 助手对话", kind === "rejected" ? 3 : 1);
-    toast(kind === "decision" ? "已作为“决定”记进记忆" : kind === "rejected" ? "已记下，以后不再推荐这个方向" : "已记进「记忆 → 近期」，写作时 AI 会参考");
+    await mem.addItem(work.id, kind, clip(tidyAnswer(content), 400), r?.no ?? 0, "AI 助手对话", kind === "rejected" ? 3 : 1);
+    markSaved(i, kind);
+    toast(kind === "decision" ? "已作为“决定”记进记忆，以后 AI 会照这个来" : kind === "rejected" ? "已记下，以后不再推荐这个方向" : "已存进灵感，在写作页右侧「灵感」里能找到");
   }
 
-  function toScene(content: string) {
-    const s = useStore.getState();
-    const r = findChapter(s.vols, chapterId) ?? allChapters(s.vols).slice(-1)[0];
-    if (!r) return toast("还没有章节");
-    // 回答里是多章大纲（第1章…第2章…），就按章拆开，加到当前卷末尾
-    const many = splitChapterOutline(content);
-    if (many.length >= 2) {
-      const vol = s.vols[r.v];
-      // 取消就当成普通回答，往下按单个场景存
-      if (confirm(`识别出 ${many.length} 章大纲：\n${many.map((x) => "· " + x.t).join("\n")}\n\n加到「${vol.title}」末尾，作为新章（章名和本章大纲）？\n\n点「取消」则按单个场景保存。`)) {
-        s.aiEdit(`AI 助手：存为 ${many.length} 章大纲`, ["vols"], (d) => {
-          for (const x of many) d.vols[r.v].chapters.push({ ...newChapter(x.t), ol: x.ol });
-        });
-        return toast(`已加 ${many.length} 章，到「大纲」页查看`);
-      }
-    }
-    const title = clip(firstLine(content), 18) || "新场景";
-    if (!confirm(`在第${r.no}章末尾新建场景「${title}」，把这段回答放进“目标”？`)) return;
-    s.aiEdit(`AI 助手：存为场景「${title}」`, ["vols"], (d) => void d.vols[r.v].chapters[r.c].scenes.push({ ...newScene(title), goal: clip(content, 300), ai: true, from: "AI 助手" }));
-    toast(`已存进第${r.no}章`);
-  }
-
-  function toEvent(content: string) {
-    const s = useStore.getState();
-    const r = findChapter(s.vols, chapterId);
-    const title = clip(firstLine(content), 24) || "新事件";
-    const day = r ? guessDay(s.vols, r) : 1;
-    if (!confirm(`在时间线上新建事件「${title}」？`)) return;
-    s.aiEdit(`AI 助手：加入时间线「${title}」`, ["events"], (d) => void d.events.push({ id: uid("e"), day, ch: r?.ch.id ?? null, t: title, who: "", ty: "main", note: clip(content, 400), from: "AI 助手" }));
-    toast(`已加入时间线（暂定第 ${day} 天，可以在时间线里改）`);
-  }
+  const [saving, setSaving] = useState<{ i: number; kind: "outline" | "event" } | null>(null);
 
   if (!open)
     return (
@@ -382,25 +363,36 @@ export default function Assistant() {
             )}
             {m.role === "assistant" && (
               <div className="chips">
-                <button type="button" onClick={() => remember("decision", m.content)}>
-                  就这么定
+                <button type="button" title="作为已定下的决定记进记忆，以后 AI 写大纲和正文会照这个来" onClick={() => remember(i, "decision", m.content)}>
+                  {m.saved?.includes("decision") ? "已定 ✓" : "就这么定"}
                 </button>
-                <button type="button" onClick={() => remember("rejected", m.content)}>
-                  否掉这个方向
+                <button type="button" title="记下这个方向不要，以后 AI 不再推荐类似的" onClick={() => remember(i, "rejected", m.content)}>
+                  {m.saved?.includes("rejected") ? "已否掉 ✓" : "否掉这个方向"}
                 </button>
-                <button type="button" onClick={() => remember("inspire", m.content)}>
-                  记进记忆
+                <button type="button" title="存进灵感，在写作页右侧「灵感」里随时找回；写作时 AI 也会参考" onClick={() => remember(i, "inspire", m.content)}>
+                  {m.saved?.includes("inspire") ? "已存灵感 ✓" : "存为灵感"}
                 </button>
-                <button type="button" onClick={() => toScene(m.content)}>
-                  存为场景
+                <button type="button" title="先预览，再选存进哪一章" onClick={() => setSaving(saving?.i === i && saving.kind === "outline" ? null : { i, kind: "outline" })}>
+                  {m.saved?.includes("outline") ? "已存进大纲 ✓" : "存进大纲…"}
                 </button>
-                <button type="button" onClick={() => toEvent(m.content)}>
-                  加入时间线
+                <button type="button" title="先预览，再加进时间线" onClick={() => setSaving(saving?.i === i && saving.kind === "event" ? null : { i, kind: "event" })}>
+                  {m.saved?.includes("event") ? "已加入时间线 ✓" : "加入时间线…"}
                 </button>
                 <button type="button" onClick={() => navigator.clipboard?.writeText(m.content).then(() => toast("已复制"))}>
                   复制
                 </button>
               </div>
+            )}
+            {m.role === "assistant" && saving?.i === i && (
+              <SaveBox
+                kind={saving.kind}
+                content={m.content}
+                chapterId={chapterId}
+                done={(what) => {
+                  setSaving(null);
+                  if (what) markSaved(i, what);
+                }}
+              />
             )}
           </div>
         ))}
@@ -461,6 +453,193 @@ export default function Assistant() {
             </button>
           )}
         </div>
+      </div>
+    </div>
+  );
+}
+
+/** 助手回答存进大纲或时间线前的预览：多章大纲逐条选去哪（新建 / 填进空着的章，重名的默认不勾）；单条回答可选编号方案、改标题和内容 */
+function SaveBox({ kind, content, chapterId, done }: { kind: "outline" | "event"; content: string; chapterId: string | null; done: (what: string | null) => void }) {
+  const vols = useStore((s) => s.vols);
+  const all = allChapters(vols);
+  const here = findChapter(vols, chapterId) ?? all[all.length - 1];
+  const clean = tidyAnswer(content);
+  const many = kind === "outline" ? splitChapterOutline(content) : [];
+  const opts = splitOptions(content);
+  const vi = here?.v ?? 0;
+  const volChs = vols[vi]?.chapters ?? [];
+  const [targets] = useState(() => outlineTargets(volChs, many));
+  const [on, setOn] = useState<boolean[]>(() => many.map((_, i) => !targets[i]?.dup));
+  // 每条去哪：new 在卷末新建，否则是要填进的章 id（只填空着的本章大纲）
+  const [dest, setDest] = useState<string[]>(() => many.map(() => "new"));
+  const [pick, setPick] = useState(-1);
+  const [title, setTitle] = useState(() => clip(firstLine(clean), 18) || (kind === "event" ? "新事件" : "新场景"));
+  const [body, setBody] = useState(clean);
+  const [chId, setChId] = useState(here?.ch.id ?? "");
+  const [tl, setTl] = useState(false);
+  const [day, setDay] = useState(() => (here ? guessDay(vols, here) : 1));
+  if (!here) return <p className="lint">还没有章节，先在大纲里建一章。</p>;
+  const noOf = (id: string) => all.find((r) => r.ch.id === id)?.no;
+
+  if (many.length >= 2)
+    return (
+      <div className="save-box">
+        <b>识别出 {many.length} 章大纲，存进「{vols[vi].title}」</b>
+        {many.map((x, i) => {
+          const dup = targets[i]?.dup;
+          return (
+            <div key={i} className="save-row">
+              <label>
+                <input type="checkbox" checked={on[i]} onChange={(e) => setOn(on.map((v, j) => (j === i ? e.target.checked : v)))} /> {x.t}
+              </label>
+              <select value={dest[i]} aria-label={`「${x.t}」存到哪`} onChange={(e) => setDest(dest.map((v, j) => (j === i ? e.target.value : v)))}>
+                <option value="new">卷末新建一章</option>
+                {(targets[i]?.empties ?? []).map((id) => (
+                  <option key={id} value={id}>
+                    填进第{noOf(id)}章（本章大纲空着）
+                  </option>
+                ))}
+              </select>
+              {dup && <small className="lint">和第{noOf(dup)}章「{volChs.find((c) => c.id === dup)?.title}」同名，可能重复，默认不勾</small>}
+              <small className="muted">{x.ol}</small>
+            </div>
+          );
+        })}
+        <div className="addrow">
+          <button
+            className="btn primary"
+            type="button"
+            disabled={!on.some(Boolean)}
+            onClick={() => {
+              let add = 0;
+              let fill = 0;
+              useStore.getState().aiEdit(`AI 助手：存进 ${on.filter(Boolean).length} 章大纲`, ["vols"], (d) => {
+                many.forEach((x, i) => {
+                  if (!on[i]) return;
+                  const ch = dest[i] !== "new" ? d.vols[vi].chapters.find((c) => c.id === dest[i]) : undefined;
+                  if (ch && !olText(ch)) {
+                    ch.ol = x.ol;
+                    if (!ch.title.trim()) ch.title = x.t;
+                    fill++;
+                  } else {
+                    d.vols[vi].chapters.push({ ...newChapter(x.t), ol: x.ol });
+                    add++;
+                  }
+                });
+              });
+              toast(`已存进大纲：新建 ${add} 章${fill ? `，填进 ${fill} 章` : ""}`);
+              done("outline");
+            }}
+          >
+            存进大纲（{on.filter(Boolean).length} 章）
+          </button>
+          <button className="btn" type="button" onClick={() => done(null)}>
+            取消
+          </button>
+        </div>
+      </div>
+    );
+
+  return (
+    <div className="save-box">
+      {opts.length >= 2 && (
+        <div className="save-opts">
+          <b>回答里有 {opts.length} 个方案，存哪一个？</b>
+          {opts.map((o, i) => (
+            <label key={i}>
+              <input
+                type="radio"
+                name="save-opt"
+                checked={pick === i}
+                onChange={() => {
+                  setPick(i);
+                  setTitle(clip(o.t, 18));
+                  setBody(o.body);
+                }}
+              />{" "}
+              {o.t}
+            </label>
+          ))}
+          <label>
+            <input
+              type="radio"
+              name="save-opt"
+              checked={pick === -1}
+              onChange={() => {
+                setPick(-1);
+                setTitle(clip(firstLine(clean), 18));
+                setBody(clean);
+              }}
+            />{" "}
+            整段都存
+          </label>
+        </div>
+      )}
+      <label className="save-row">
+        {kind === "event" ? "事件" : "场景标题"}
+        <input value={title} onChange={(e) => setTitle(e.target.value)} />
+      </label>
+      <label className="save-row">
+        {kind === "event" ? "经过" : "目标"}
+        <textarea rows={4} value={body} onChange={(e) => setBody(e.target.value)} />
+      </label>
+      <div className="addrow">
+        <label className="legend" style={{ margin: 0 }}>
+          {kind === "event" ? "关联到" : "放进"}
+          <select value={chId} onChange={(e) => setChId(e.target.value)}>
+            {all.map((r) => (
+              <option key={r.ch.id} value={r.ch.id}>
+                第{r.no}章 {r.ch.title}
+              </option>
+            ))}
+          </select>
+        </label>
+        {kind === "event" ? (
+          <label className="legend" style={{ margin: 0 }}>
+            第 <input type="number" value={day} style={{ width: 60 }} onChange={(e) => setDay(+e.target.value || 1)} /> 天
+          </label>
+        ) : (
+          <label className="legend" style={{ margin: 0 }}>
+            <input type="checkbox" checked={tl} onChange={(e) => setTl(e.target.checked)} /> 同时加入时间线（和场景关联）
+          </label>
+        )}
+      </div>
+      <div className="addrow">
+        <button
+          className="btn primary"
+          type="button"
+          disabled={!title.trim()}
+          onClick={() => {
+            const s = useStore.getState();
+            const r = findChapter(s.vols, chId);
+            if (!r) return;
+            if (kind === "event") {
+              s.aiEdit(`AI 助手：加入时间线「${title}」`, ["events"], (d) => {
+                d.events.push({ id: uid("e"), day, ch: r.ch.id, t: title.trim(), who: "", ty: "main", note: clip(body, 400), from: "AI 助手" });
+                sortEvents(d.events as any);
+              });
+              toast(`已加入时间线：第 ${day} 天`);
+              return done("event");
+            }
+            s.aiEdit(`AI 助手：存为场景「${title}」`, ["vols", "events"], (d) => {
+              const ch = d.vols[r.v].chapters[r.c];
+              const sc = { ...newScene(title.trim()), goal: clip(body, 300), ai: true, from: "AI 助手" };
+              ch.scenes.push(sc);
+              if (tl) {
+                const f = allChapters(d.vols as any).find((x) => x.ch.id === r.ch.id);
+                if (f) sceneToEvent(d.vols as any, d.events as any, ch.scenes[ch.scenes.length - 1], f);
+                sortEvents(d.events as any);
+              }
+            });
+            toast(`已存进第${r.no}章${tl ? "，也加进了时间线" : ""}`);
+            done("outline");
+          }}
+        >
+          {kind === "event" ? "加入时间线" : "存进这一章"}
+        </button>
+        <button className="btn" type="button" onClick={() => done(null)}>
+          取消
+        </button>
       </div>
     </div>
   );
