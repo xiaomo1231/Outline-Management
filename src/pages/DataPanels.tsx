@@ -7,6 +7,7 @@ import * as trash from "../lib/trash";
 import { isTauri } from "../lib/db";
 import { allChapters, newChapter } from "../lib/outline";
 import { buildDocx, type DocBlock } from "../lib/docx";
+import { charsCsv, eventsCsv, outlineCsv, outlineMd } from "../lib/planExport";
 import { exportPack, importPack, isPack, workExists } from "../lib/pack";
 import { guessMeta, parseBook, plainOf, textToHtml, type ParsedBook } from "../lib/importTxt";
 import { decode } from "../lib/corpus";
@@ -138,7 +139,24 @@ export function ExportPanel() {
           导出作品包（换电脑用）
         </AsyncButton>
       </div>
+      <h4 className="dh">大纲、时间线、人物表</h4>
+      <PlanExport />
       <p className="legend">作品包里有这本书的正文、大纲、人物、时间线、记忆、历史版本和对话，在另一台电脑的「作品库 → 导入作品包」打开。整章发文用写作页的「复制发文格式」更快。</p>
+    </div>
+  );
+}
+
+/** 导出大纲（Markdown 层级 / CSV 每行一个场景）、时间线和人物表（CSV，Excel 能打开） */
+export function PlanExport() {
+  const work = useStore((s) => s.work);
+  if (!work) return null;
+  const st = () => useStore.getState();
+  return (
+    <div className="addrow" style={{ flexWrap: "wrap" }}>
+      <AsyncButton onClick={() => saveFile(`${work.name}-大纲.md`, outlineMd(work, st().vols), "md", "Markdown")}>大纲（Markdown）</AsyncButton>
+      <AsyncButton onClick={() => saveFile(`${work.name}-大纲.csv`, outlineCsv(st().vols), "csv", "CSV 表格")}>大纲（CSV 表格）</AsyncButton>
+      <AsyncButton onClick={() => saveFile(`${work.name}-时间线.csv`, eventsCsv(st().vols, st().events), "csv", "CSV 表格")}>时间线（CSV）</AsyncButton>
+      <AsyncButton onClick={() => saveFile(`${work.name}-人物表.csv`, charsCsv(st().chars), "csv", "CSV 表格")}>人物表（CSV）</AsyncButton>
     </div>
   );
 }

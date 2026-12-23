@@ -10,6 +10,7 @@ import { names } from "./ctx";
 import { Guide } from "../../components/Guide";
 import { RouteCard } from "../../components/RouteCard";
 import { OldDrafts } from "./OldDrafts";
+import { PlanExport } from "../DataPanels";
 
 export type Say = (node: ReactNode) => void;
 type Tab = "chars" | "tree" | "events" | "plan";
@@ -105,6 +106,9 @@ export default function Outline() {
         {tab === "tree" && <TreeActions mode={omode} setMode={setOmode} say={say} onSync={() => openSync("tree")} sel={sel} setSel={setSel} />}
         {tab === "events" && <EventActions mode={emode} setMode={setEmode} say={say} onSync={() => openSync("events")} />}
         {tab === "plan" && <PlanActions say={say} onSync={() => openSync("plan")} />}
+        <button className="btn" type="button" title="把大纲、时间线、人物表导出成 Markdown 或 CSV 表格" onClick={() => say(<><p style={{ margin: "0 0 6px" }}>导出成文件，CSV 可以用 Excel 或 WPS 打开：</p><PlanExport /></>)}>
+          导出
+        </button>
         {(tab === "tree" || tab === "events") && !old && (
           <button className="btn" type="button" title="把已写的旧章一起归档、补本章大纲、整理人物、提取时间线事件" onClick={() => setOld(true)}>
             整理旧稿
