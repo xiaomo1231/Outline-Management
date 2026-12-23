@@ -1051,7 +1051,7 @@ export default function Write() {
                 在大纲中编辑
               </button>
             </h3>
-            <QuickOl key={cur.ch.id} cur={cur} />
+            <QuickOl key={"ol-" + cur.ch.id} cur={cur} />
             <ChapterFocus key={cur.ch.id} cur={cur} />
             {cur.ch.scenes.length ? (
               <ol className="scene-list">

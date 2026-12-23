@@ -198,7 +198,7 @@ export function OldDrafts({ force = false, onClose }: { force?: boolean; onClose
           <button className="btn primary" type="button" disabled={!pick.length} onClick={run}>
             开始整理
           </button>
-          <span className="muted">逐章归档是必做的一步。大约要花 {cost < 0.01 ? "不到 1 分钱" : `${cost.toFixed(2)} 元`}（按 DeepSeek 价格粗估），可以随时停。</span>
+          <span className="legend" style={{ margin: 0 }}>逐章归档是必做的一步。大约要花 {cost < 0.01 ? "不到 1 分钱" : `${cost.toFixed(2)} 元`}（按 DeepSeek 价格粗估），可以随时停。</span>
         </div>
       )}
     </div>
